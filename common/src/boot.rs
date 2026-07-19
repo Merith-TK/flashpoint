@@ -86,7 +86,7 @@ pub fn boot_main(platform: &dyn Platform) -> ! {
     log::info!("[boot_main] render complete — entering event loop");
     loop {
         if let Some(Event::BtnSelect) = platform.poll_event() {
-            platform.reboot();
+            crate::reboot(platform);
         }
         platform.sleep_ms(50);
     }

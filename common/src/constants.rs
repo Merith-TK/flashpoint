@@ -45,3 +45,9 @@ pub const DEFAULT_BOOT_GATE_MS: u32 = 5000;
 /// instantly). Stored as a decimal string under the `flashpoint` namespace.
 pub const NVS_NS_BOOT: &str = "flashpoint";
 pub const NVS_KEY_BOOT_GATE_MS: &str = "boot-gate-ms";
+
+/// NVS key (under `NVS_NS_BOOT`) that, when present, suppresses blanking the
+/// display on reboot. Set it (any value) to keep the last frame on screen
+/// across a reset; leave it absent for the default behaviour of clearing the
+/// display before restarting. Universal across all display-capable HALs.
+pub const NVS_KEY_NO_RESET_DISP: &str = "no-reset-disp";

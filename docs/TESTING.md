@@ -131,18 +131,23 @@ I (400) firmware:   FLASHPOINT  v0.1.0  [CYD]
 I (400) firmware: ================================
 I (410) gpio: GPIO[0]| InputEn: 1| OutputEn: 0| Pullup: 1 ...
 [stage1] recovery gate: press any key within 5s to enter recovery
+[stage1] recovery gate: 5s elapsed, no input — continuing boot
 ```
 The firmware boots (ESP-IDF v5.3.2 loader → `FLASHPOINT [CYD]` banner),
 initializes the feature gate, then runs the **GRUB-style recovery gate**: it waits
 5 s for any UART byte / hardware input. If you press a key (or hold the BOOT button),
-it drops into the recovery menu; otherwise it continues. It then stops: `cyd_boot` is
-the stub path (Violation #2 — SD-probe → validate → dispatch is not yet implemented
-on hardware). The QEMU path (`emu-run`) is where the full chain currently lives.
-Verified on CYD rev3.1.
+it drops into the recovery menu; otherwise it logs `5s elapsed, no input — continuing
+boot` and proceeds. It then stops: `cyd_boot` is the stub path (Violation #2 —
+SD-probe → validate → dispatch is not yet implemented on hardware). The QEMU path
+(`emu-run`) is where the full chain currently lives. Verified on CYD rev3.1.
 
 > **Disabling the gate:** set NVS `flashpoint` / `boot-gate-ms` to `0` (e.g. via the
 > recovery menu's SET BOOT MODE path, or by writing the key) to skip the 5 s wait on
 > headless / automated devices. Any non-zero value overrides the default 5000 ms.
+>
+> **Keep display on reboot:** set NVS `flashpoint` / `no-reset-disp` (any value) to
+> leave the last frame on screen across a reset. By default every reboot blanks the
+> display first (universal display-capable-HAL behaviour).
 
 ### SD card boot (requires Plan 05 CYD HAL — not yet implemented)
 ```sh

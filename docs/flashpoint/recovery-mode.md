@@ -46,6 +46,22 @@ On every boot, before the SD card is mounted, the device logs:
 - The gate timeout is read from NVS (`flashpoint` / `boot-gate-ms`) and defaults to
   `DEFAULT_BOOT_GATE_MS` (5000 ms). A value of `0` disables the gate entirely — for
   headless / automated devices that must boot without delay.
+- When the window elapses with no input, the device logs
+  `[stage1] recovery gate: 5s elapsed, no input — continuing boot` and proceeds.
+
+---
+
+## Display Blank on Reboot
+
+Every reboot (recovery menu REBOOT, the `no-uart-recovery` auto-test path, and the
+QEMU "NO ROM FOUND" screen) routes through a universal `common::reboot()` helper that
+**blanks the display before restarting**, so the user does not see a frozen last frame
+during the reset.
+
+- To keep the last frame on screen across a reset, set NVS `flashpoint` /
+  `no-reset-disp` (any value). This is a universal, display-capable-HAL feature.
+- The blank is best-effort: platforms without a display, or with an unsupported
+  `display_clear`, log a warning and still reboot.
 
 ---
 

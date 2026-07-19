@@ -1,5 +1,7 @@
+use crate::constants::*;
 use crate::error::PlatformError;
 use crate::types::{ChipId, Event, FrameBuffer};
+use log::{info, warn};
 
 #[cfg(not(feature = "std"))]
 use alloc::vec::Vec;
@@ -115,4 +117,30 @@ pub trait Platform {
     fn features(&self) -> u64 {
         0
     }
+}
+
+/// Universal reboot helper for display-capable devices.
+///
+/// Blanks the display (unless NVS `flashpoint`/`no-reset-disp` is set) and then
+/// calls the HAL's `Platform::reboot()`. Routing every reboot through this keeps
+/// the "clear screen on reset" behaviour consistent across all HALs without each
+/// one having to re-implement it.
+///
+/// The blank is best-effort: if the platform has no display or `display_clear`
+/// is unsupported, the failure is logged and ignored — the reboot still happens.
+pub fn reboot(platform: &dyn Platform) -> ! {
+    let keep_display = platform
+        .nvs_read(NVS_NS_BOOT, NVS_KEY_NO_RESET_DISP)
+        .is_ok();
+
+    if !keep_display {
+        if let Err(e) = platform.display_clear() {
+            log::warn!("[reboot] display clear skipped: {:?}", e);
+        }
+    } else {
+        log::info!("[reboot] no-reset-disp set — leaving display as-is");
+    }
+
+    log::info!("[reboot] restarting device");
+    platform.reboot();
 }

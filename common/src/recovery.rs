@@ -148,6 +148,10 @@ pub fn boot_recovery_gate(platform: &dyn Platform, timeout_ms: u32) -> bool {
         platform.sleep_ms(slice_ms);
     }
 
+    log::info!(
+        "[stage1] recovery gate: {}s elapsed, no input — continuing boot",
+        timeout_ms / 1000
+    );
     false
 }
 
@@ -636,7 +640,7 @@ fn recovery_run_item(platform: &dyn Platform, item: RecoveryItem) {
             let sx = text_x_center(w, status) as u16;
             display_text(platform, sx, h / 2, status, 0xFFFF, 0x0000);
             platform.sleep_ms(1500);
-            platform.reboot();
+            crate::reboot(platform);
         }
         RecoveryItem::LedTest => {
             log::info!("[recovery] running LED test");
@@ -690,7 +694,7 @@ fn recovery_run_item(platform: &dyn Platform, item: RecoveryItem) {
         RecoveryItem::Reboot => {
             log::info!("[recovery] rebooting...");
             platform.sleep_ms(500);
-            platform.reboot();
+            crate::reboot(platform);
         }
     }
 }
