@@ -1,8 +1,22 @@
-# Increase the main task stack — CydPlatform::new() initialises two SPI buses,
-# a display, SD card, and touch controller; the default 3584 bytes is too small.
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
+# Increase the main task stack.  cyd_boot() runs on the main FreeRTOS task and
+# the SD/exFAT mount path (exfat-slim::mount, which is a deeply-recursive
+# synchronous call chain once its async is stripped, plus embedded-sdmmc) needs
+# far more contiguous stack than the 3584-byte default.  A too-small stack
+# overflows and silently corrupts the FreeRTOS TCB, which then HardFaults
+# (StoreProhibited) the next time the scheduler touches it — e.g. inside
+# card_command's delay loop during the exFAT boot-sector read.  32 KiB gives
+# comfortable headroom; raise further if a deeper call chain still overflows.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=32768
 
 # Run on Core 0 only — the firmware is single-threaded and doesn't schedule any
 # work on Core 1.  Disabling SMP eliminates the prvSelectHighestPriorityTaskSMP
 # assertion that fires when Core 1 has no runnable task during heavy init.
 CONFIG_FREERTOS_UNICORE=y
+
+# Catch stack overflows explicitly instead of letting them corrupt the TCB and
+# HardFault with a cryptic StoreProhibited.  The CANARY method walks the stack
+# on every context switch and panics with "Stack canary watchpoint triggered"
+# if the canary was clobbered — turning a silent boot loop into a readable
+# diagnostic.  (FREERTOS_CHECK_STACKOVERFLOW is a Kconfig choice; the valid
+# symbol is FREERTOS_CHECK_STACKOVERFLOW_CANARY.)
+CONFIG_FREERTOS_CHECK_STACKOVERFLOW_CANARY=y
