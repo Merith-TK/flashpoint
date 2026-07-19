@@ -68,6 +68,13 @@ impl<'a> embedded_sdmmc::BlockDevice for PlatformBlockDevice<'a> {
     }
 }
 
+// NOTE: the embedded-sdmmc `BlockDevice` trait hands us a `&mut [Block]` slice
+// (potentially many blocks).  `CydPlatform::sd_read_sectors` reads one block at
+// a time into a reused stack `Block`, so the only heap allocation on the read
+// path is the caller's `blocks` slice itself — never a `Vec<Block>` we build.
+// This keeps the FAT32 backend free of the OOM-on-large-buffer class of bug
+// that the exFAT backend hit.
+
 // ─── exfat-slim BlockDevice ───────────────────────────────────────────────────
 
 #[cfg(feature = "exfat-slim")]

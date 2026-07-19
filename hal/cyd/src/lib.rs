@@ -343,25 +343,32 @@ impl Platform for CydPlatform {
 
     fn sd_read_sectors(&self, start: u32, buf: &mut [u8]) -> Result<(), PlatformError> {
         let num = buf.len() / 512;
-        let mut blocks = vec![embedded_sdmmc::Block::new(); num];
-        self.sd_card
-            .read(&mut blocks, BlockIdx(start), "read")
-            .map_err(|_| PlatformError::SdReadError)?;
-        for (i, blk) in blocks.iter().enumerate() {
-            buf[i * 512..(i + 1) * 512].copy_from_slice(&blk.contents);
+        log::info!("[sd] read start={} buf_len={} num={}", start, buf.len(), num);
+        // Read one 512-byte block at a time into a stack buffer.  Allocating a
+        // `Vec<Block>` here previously OOM'd (rust_oom → abort → HardFault) when
+        // a caller passed a large buffer, because `num` blocks were allocated on
+        // the heap up front.  A single reused stack `Block` avoids any heap
+        // allocation on the read path entirely.
+        let mut block = embedded_sdmmc::Block::new();
+        for i in 0..num {
+            self.sd_card
+                .read(core::slice::from_mut(&mut block), BlockIdx(start + i as u32), "read")
+                .map_err(|_| PlatformError::SdReadError)?;
+            buf[i * 512..(i + 1) * 512].copy_from_slice(&block.contents);
         }
         Ok(())
     }
 
     fn sd_write_sectors(&self, start: u32, buf: &[u8]) -> Result<(), PlatformError> {
         let num = buf.len() / 512;
-        let mut blocks = vec![embedded_sdmmc::Block::new(); num];
-        for (i, blk) in blocks.iter_mut().enumerate() {
-            blk.contents.copy_from_slice(&buf[i * 512..(i + 1) * 512]);
+        let mut block = embedded_sdmmc::Block::new();
+        for i in 0..num {
+            block.contents.copy_from_slice(&buf[i * 512..(i + 1) * 512]);
+            self.sd_card
+                .write(core::slice::from_mut(&mut block), BlockIdx(start + i as u32))
+                .map_err(|_| PlatformError::SdWriteError)?;
         }
-        self.sd_card
-            .write(&blocks, BlockIdx(start))
-            .map_err(|_| PlatformError::SdWriteError)
+        Ok(())
     }
 
     fn sd_sector_count(&self) -> u32 {
