@@ -360,8 +360,11 @@ fn recovery_draw_menu(
     // Header block: 2px top padding + 8px title + 2px gap + 1px border = 13 rows (0..=12)
     const HEADER_TITLE_Y: u16 = 2;    // "FLASHPOINT RECOVERY" row
     const HEADER_BORDER_Y: u16 = 12;  // horizontal border line
-    // Footer: last 13 rows (border + version)
-    const FOOTER_HEIGHT: u16 = 13;
+    // Footer: tall enough for the border line + two 8px text rows (mode line
+    // and status line) with a 1px gap between them.  border(1) + mode(8) +
+    // gap(1) + status(8) + pad(4) = 22.  Previously 13px only fit one line, so
+    // the status text spilled below the screen edge.
+    const FOOTER_HEIGHT: u16 = 22;
     // Menu items: rows between header border and footer border
     const ITEM_H: u16 = 14; // 2px gap + 8px text + 2px gap + 2px spacing
 
