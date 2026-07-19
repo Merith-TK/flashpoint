@@ -8,6 +8,17 @@ mod system;
 use common::{ChipId, Event, FrameBuffer, Platform, PlatformError, FEAT_DISP_TFT};
 use std::vec::Vec;
 
+// ─── Board capabilities (single source of truth) ─────────────────────────────
+//
+// QEMU emulator capabilities. The ONLY place the board's feature bitmask is
+// declared. The boot gate and `Platform::features()` both derive from it.
+//
+// QEMU implements a TFT-style framebuffer (display_flush/clear/width/height) and
+// SD/NVS storage, but no touch, buttons, WiFi, BLE, or battery. The firmware's
+// boot gate previously reused the CYD const here — that is fixed: the gate now
+// reads this board's own const via `BOARD_FEATURES` (residual-overview Violation #1).
+pub const QEMU_FEATURES: u64 = FEAT_DISP_TFT;
+
 pub struct EmulatorPlatform;
 
 impl EmulatorPlatform {
@@ -60,7 +71,7 @@ impl Platform for EmulatorPlatform {
         system::lua_heap_limit()
     }
     fn features(&self) -> u64 {
-        FEAT_DISP_TFT
+        QEMU_FEATURES
     }
     fn sd_read_sectors(&self, start: u32, buf: &mut [u8]) -> Result<(), PlatformError> {
         storage::sd_read_sectors(start, buf)

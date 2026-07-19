@@ -66,3 +66,28 @@
 
 ## Phase 1+: Kernel, Runtime, Shell — NOT STARTED
 Plans exist in `.copilot/plans/07` through `15`.
+
+---
+
+## Violation #1 Fix — Single Source of Truth for Capabilities (2026-07-17) ✅ DONE
+
+**Plan:** `docs/plans/16_fix-violation-1-feature-source-of-truth.md`
+
+### What changed
+- `hal/cyd/src/lib.rs`: `CYD_FEATURES` const (TFT|TOUCH|BATTERY); dropped WIFI/BLE (no driver). `features()` → const.
+- `hal/qemu/src/lib.rs`: `QEMU_FEATURES` const (TFT only). `features()` → const.
+- `firmware/src/main.rs`: deleted `DEVICE_FEATURES` const.
+- `firmware/src/hal/mod.rs`: re-export `BOARD_FEATURES` per board.
+- `firmware/src/stage1/{qemu,helpers}.rs`: gate uses `crate::hal::BOARD_FEATURES`.
+- `common/src/features.rs`: `missing_features()` + `warn_missing_features()` (UART soft notice); + tests.
+- `common/src/fs.rs`: `Box` import under `no_std` (unblocks UART-only build).
+
+### Verification
+- `cargo test -p common` → 10 pass. `cargo test -p xtask` → 12 pass.
+- `cargo check -p common --no-default-features` → clean.
+- firmware not buildable here (no xtensa target); verified by inspection + common e2e tests.
+
+### Lesson (for future sessions)
+- When fixing "capability truth has no home": declare ONE const per board in the HAL crate; derive
+  both the boot gate and `Platform::features()` from it. Never advertise a feature bit without a
+  backing trait method. UART is the guaranteed fallback for boot/debug notices.

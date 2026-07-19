@@ -8,7 +8,7 @@ static EMBEDDED_ROM: &[u8] = include_bytes!(env!("FLASHPOINT_ROM_PATH"));
 pub fn qemu_boot() -> ! {
     let payload_offset = match validate_header(
         EMBEDDED_ROM,
-        crate::DEVICE_FEATURES,
+        crate::hal::BOARD_FEATURES,
         PLATFORM_ESP32,
         FLASHPOINT_CURRENT,
         FLASHPOINT_LAST_BREAKING,
@@ -23,6 +23,15 @@ pub fn qemu_boot() -> ! {
             loop {}
         }
     };
+
+    // Soft notice: warn (UART) if the ROM wants features this device lacks.
+    // The hard reject for *required* missing features already happened above.
+    let rom_desired = u64::from_le_bytes(
+        EMBEDDED_ROM[OFF_REQUIRED_FEATURES..OFF_REQUIRED_FEATURES + 8]
+            .try_into()
+            .unwrap(),
+    );
+    common::warn_missing_features(crate::hal::BOARD_FEATURES, rom_desired);
 
     let payload_len = u32::from_le_bytes(
         EMBEDDED_ROM[OFF_PAYLOAD_LEN..OFF_PAYLOAD_LEN + 4]

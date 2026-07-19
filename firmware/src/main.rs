@@ -12,9 +12,10 @@ pub mod sd_config;
 pub mod sd_platform;
 pub mod runtime;
 
-// CYD (ESP32-2432S028R) device capabilities.
-// QEMU mirrors these for test parity.
-pub const DEVICE_FEATURES: u64 = common::FEAT_DISP_TFT | common::FEAT_INPUT_TOUCH;
+// Device capabilities are declared ONCE, in the active HAL crate
+// (hal/cyd/src/lib.rs::CYD_FEATURES or hal/qemu/src/lib.rs::QEMU_FEATURES).
+// The boot gate reads them via `hal::BOARD_FEATURES` so the gate and
+// `Platform::features()` can never disagree. See residual-overview Violation #1.
 
 #[cfg(feature = "board-cyd")]
 fn main() {

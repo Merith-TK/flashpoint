@@ -20,8 +20,8 @@
 //   BOOT = IO0 (active LOW, internal pull-up)
 
 use common::{
-    ChipId, Event, FrameBuffer, Platform, PlatformError, FEAT_BLE, FEAT_DISP_TFT, FEAT_INPUT_TOUCH,
-    FEAT_WIFI, FLASHPOINT_CURRENT, FLASHPOINT_LAST_BREAKING,
+    ChipId, Event, FrameBuffer, Platform, PlatformError, FEAT_BATTERY, FEAT_DISP_TFT,
+    FEAT_INPUT_TOUCH, FLASHPOINT_CURRENT, FLASHPOINT_LAST_BREAKING,
 };
 
 use esp_idf_svc::hal::{
@@ -66,6 +66,21 @@ type SdCardDev = SdCard<SdSpiDevice, SdCsPin, FreeRtos>;
 
 pub(crate) type OutPin = PinDriver<'static, Output>;
 pub(crate) type InPin = PinDriver<'static, Input>;
+
+// ─── Board capabilities (single source of truth) ─────────────────────────────
+//
+// CYD (ESP32-2432S028R) capabilities. This is the ONLY place the board's feature
+// bitmask is declared. Both the boot gate (`validate_header`'s `device_features`)
+// and `Platform::features()` derive from it, so they can never disagree.
+//
+// A bit is set ONLY when this HAL actually implements the backing trait methods:
+//   - FEAT_DISP_TFT     → display_flush / display_clear / display_width / height
+//   - FEAT_INPUT_TOUCH  → poll_event / poll_touch_xy (XPT2046)
+//   - FEAT_BATTERY      → battery_percent (reports 100; no ADC, but the method exists)
+//
+// WIFI / BLE are intentionally ABSENT: no WiFi or Bluetooth driver exists in this
+// HAL yet, so advertising them would be a lie (residual-overview Violation #1).
+pub const CYD_FEATURES: u64 = FEAT_DISP_TFT | FEAT_INPUT_TOUCH | FEAT_BATTERY;
 
 // ─── CydPlatform ─────────────────────────────────────────────────────────────
 
@@ -400,6 +415,6 @@ impl Platform for CydPlatform {
     // ── Capabilities ──────────────────────────────────────────────────────────
 
     fn features(&self) -> u64 {
-        FEAT_DISP_TFT | FEAT_INPUT_TOUCH | FEAT_WIFI | FEAT_BLE
+        CYD_FEATURES
     }
 }

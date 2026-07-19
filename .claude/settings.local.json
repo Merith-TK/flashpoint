@@ -1,0 +1,29 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(rustc --version)",
+      "Bash(cargo --version)",
+      "Bash(rustup target *)",
+      "Bash(rustup show *)",
+      "Bash(curl -sS \"https://www.gnu.org/licenses/agpl-3.0.txt\" -o /workspace/github.com/Merith-TK/flashpoint/LICENSE-FLASH)",
+      "Bash(cargo check *)",
+      "Bash(cargo test *)",
+      "Bash(rustc --test stage1/build.rs --edition 2021 -o /tmp/stage1_build_test)",
+      "Bash(/tmp/stage1_build_test)",
+      "Bash(espup install *)",
+      "Bash(echo \"espup install started in background, PID: $!\")",
+      "Bash(cargo install *)",
+      "Bash(export PATH=\"$PATH:$HOME/.cargo/bin\")",
+      "Bash(curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs)",
+      "Bash(sh -s -- --no-modify-path -y)",
+      "Bash(qemu-system-xtensa --version)",
+      "Bash(qemu-system-xtensa -machine help)",
+      "Bash(git rm *)",
+      "Bash(export PATH=\"$HOME/.cargo/bin:$PATH\")",
+      "Bash(cargo +esp build -p kernel --target xtensa-esp32-espidf --release)",
+      "Bash(cargo +esp build --target xtensa-esp32-espidf --release)",
+      "Bash(cargo run *)",
+      "Bash(cargo xtask *)"
+    ]
+  }
+}

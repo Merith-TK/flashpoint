@@ -4,6 +4,9 @@
 /// `firmware/src/fs/` and are never imported above that layer.
 /// Everything here is `no_std`-safe.
 
+#[cfg(not(feature = "std"))]
+use alloc::boxed::Box;
+
 // ─── Error ───────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

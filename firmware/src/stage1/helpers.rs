@@ -3,7 +3,7 @@ use common::*;
 pub fn try_boot_from_buffer(buf: &[u8]) -> Result<u32, HeaderError> {
     let offset = validate_header(
         buf,
-        crate::DEVICE_FEATURES,
+        crate::hal::BOARD_FEATURES,
         PLATFORM_ESP32,
         FLASHPOINT_CURRENT,
         FLASHPOINT_LAST_BREAKING,
