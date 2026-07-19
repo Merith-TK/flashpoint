@@ -19,13 +19,25 @@ pub fn cyd_boot() -> ! {
     let peripherals = Peripherals::take().expect("Peripherals already taken");
     let platform = hal_cyd::CydPlatform::new(peripherals);
 
+    // ── Resolve boot mode early ───────────────────────────────────────────────
+    // Read the configured runtime ("wasm" default, "lua" alternate) from inner
+    // NVS *before* SD mount so every recovery entry point can display which mode
+    // it would hand off to.  The same value is reused for the final dispatch so
+    // the footer never lies about what would have booted.
+    let boot_mode = common::boot_mode(&platform);
+    log::info!("[stage1] boot mode = {}", boot_mode);
+
     // ── Anti-boot-loop guard ──────────────────────────────────────────────────
     // If the previous boot set the "boot started" flag in RTC slow memory but
     // never cleared it, that boot crashed (e.g. HardFault in the SD/exFAT mount
     // path). Don't loop — drop into recovery so the user can intervene.
     if crate::rtc_guard::rtc_guard::previous_boot_crashed() {
         log::error!("[stage1] BOOT FAILED — previous attempt crashed before ROM dispatch");
-        common::recovery_main_with_status(&platform, "BOOT CRASHED - HOLD BOOT BTN TO RECOVER");
+        common::recovery_main_with_status_mode(
+            &platform,
+            "BOOT CRASHED - HOLD BOOT BTN TO RECOVER",
+            boot_mode,
+        );
     }
 
     // ── Boot recovery gate (GRUB-style) ───────────────────────────────────────
@@ -45,7 +57,7 @@ pub fn cyd_boot() -> ! {
 
     if recovery_held || common::boot_recovery_gate(&platform, gate_ms) {
         log::info!("[stage1] entering recovery mode (button held or gate key)");
-        common::recovery_main(&platform);
+        common::recovery_main_with_mode(&platform, boot_mode);
     }
 
     // Gate passed — record that we are now in the risky part of boot. If we
@@ -62,7 +74,11 @@ pub fn cyd_boot() -> ! {
         }
         Err(e) => {
             log::error!("[stage1] no SD card ({:?}) — SD is required for operation", e);
-            common::recovery_main_with_status(&platform, "NO SD CARD - INSERT AND REBOOT");
+            common::recovery_main_with_status_mode(
+                &platform,
+                "NO SD CARD - INSERT AND REBOOT",
+                boot_mode,
+            );
         }
     };
 
@@ -71,11 +87,19 @@ pub fn cyd_boot() -> ! {
         Ok(rom) => rom,
         Err(crate::fs::FsError::NotFound) => {
             log::error!("[stage1] flashpoint.rom not found at SD root");
-            common::recovery_main_with_status(&platform, "NO flashpoint.rom ON SD - INSERT CARD");
+            common::recovery_main_with_status_mode(
+                &platform,
+                "NO flashpoint.rom ON SD - INSERT CARD",
+                boot_mode,
+            );
         }
         Err(e) => {
             log::error!("[stage1] failed to read flashpoint.rom: {:?}", e);
-            common::recovery_main_with_status(&platform, "SD READ ERROR - CHECK CARD");
+            common::recovery_main_with_status_mode(
+                &platform,
+                "SD READ ERROR - CHECK CARD",
+                boot_mode,
+            );
         }
     };
 
@@ -91,7 +115,7 @@ pub fn cyd_boot() -> ! {
                 common::HeaderError::BadChecksum => "ROM CHECKSUM FAILED - CARD CORRUPT?",
                 _ => "INVALID flashpoint.rom - SEE SERIAL",
             };
-            common::recovery_main_with_status(&platform, status);
+            common::recovery_main_with_status_mode(&platform, status, boot_mode);
         }
     };
     log::info!(
@@ -108,19 +132,15 @@ pub fn cyd_boot() -> ! {
     // Wrap platform so nvs_* calls route to SD-backed tinykv stores.
     let sd_plat = crate::sd_platform::SdPlatform::new(&platform, fs);
 
-    // ── Determine boot mode (default: wasm) ───────────────────────────────────
-    let mode = sd_plat
-        .nvs_read("flashpoint", "boot-mode")
-        .ok()
-        .and_then(|b| core::str::from_utf8(&b).ok().map(|s| s.trim().to_owned()))
-        .unwrap_or_else(|| "wasm".into());
-
-    log::info!("[stage1] boot mode = {}", mode);
+    // Boot mode was already resolved from inner NVS at the top of cyd_boot() and
+    // shown on every recovery entry, so the dispatch matches what recovery
+    // advertised.  (The recovery "Set Boot Mode" item writes the same NVS key.)
+    log::info!("[stage1] dispatching ROM in {} mode", boot_mode);
 
     // Dispatch to the runtime. Actual ROM *execution* is not yet wired (the
     // runtime stubs drop to recovery), but the boot decision — read, validate
     // against BOARD_FEATURES, and select a runtime — is now real on hardware.
-    match mode.as_str() {
+    match boot_mode {
         "lua" => crate::runtime::lua::boot(&sd_plat),
         _ => crate::runtime::wasm::boot(&sd_plat),
     }

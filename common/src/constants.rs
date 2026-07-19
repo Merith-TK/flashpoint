@@ -52,6 +52,19 @@ pub const NVS_KEY_BOOT_GATE_MS: &str = "boot-gate-ms";
 /// display before restarting. Universal across all display-capable HALs.
 pub const NVS_KEY_NO_RESET_DISP: &str = "no-reset-disp";
 
+/// NVS key (under `NVS_NS_BOOT`) selecting which runtime dispatches the ROM.
+///
+/// Valid values are the strings `"wasm"` (default) and `"lua"`. Any other value
+/// falls back to `"wasm"`. The boot decision reads this *before* entering
+/// recovery so the recovery screen can show which mode it will hand off to.
+pub const NVS_KEY_BOOT_MODE: &str = "boot-mode";
+
+/// Default runtime when `NVS_KEY_BOOT_MODE` is absent or unrecognised.
+pub const DEFAULT_BOOT_MODE: &str = "wasm";
+
+/// Alternate runtime selectable via `NVS_KEY_BOOT_MODE` / recovery menu.
+pub const BOOT_MODE_LUA: &str = "lua";
+
 /// Upper bound (bytes) on a file `read_file_to_vec` will load into memory.
 ///
 /// `flashpoint.rom` lives on an SD card whose filesystem reports a file size

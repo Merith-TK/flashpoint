@@ -169,6 +169,22 @@ fn uart_log_menu(items: &[RecoveryItem], selected: usize) {
     );
 }
 
+/// Read the configured boot mode from NVS (`NVS_KEY_BOOT_MODE` under
+/// `NVS_NS_BOOT`), defaulting to `DEFAULT_BOOT_MODE` ("wasm") when absent or
+/// unrecognised.  Returns a `&'static str` so callers can log it and match on
+/// it without borrowing.  Only `"lua"` selects the Lua runtime; everything else
+/// (including a corrupt value) falls back to WASM — the safe default.
+pub fn boot_mode(platform: &dyn Platform) -> &'static str {
+    let bytes = platform
+        .nvs_read(NVS_NS_BOOT, NVS_KEY_BOOT_MODE)
+        .unwrap_or_default();
+    if bytes == BOOT_MODE_LUA.as_bytes() {
+        BOOT_MODE_LUA
+    } else {
+        DEFAULT_BOOT_MODE
+    }
+}
+
 /// Hardware-agnostic recovery menu.
 ///
 /// - If the platform has a display (`FEAT_DISP_TFT`), renders a colour-band
@@ -178,15 +194,23 @@ fn uart_log_menu(items: &[RecoveryItem], selected: usize) {
 /// UART console access is always active (both display and console paths)
 /// unless the `no-uart-recovery` build feature is set.
 pub fn recovery_main(platform: &dyn Platform) -> ! {
-    log::info!("[recovery] entering recovery mode");
+    recovery_main_with_mode(platform, boot_mode(platform))
+}
+
+/// Enter recovery mode, handing off to `mode` (`"wasm"` or `"lua"`).  The mode
+/// is shown in the footer so the user knows which runtime will dispatch the ROM
+/// (and therefore which kind of `flashpoint.rom` it expects).
+pub fn recovery_main_with_mode(platform: &dyn Platform, mode: &str) -> ! {
+    log::info!("[recovery] entering recovery mode — mode: {}", mode);
 
     let has_display = platform.features() & FEAT_DISP_TFT != 0;
     let has_wifi = platform.features() & FEAT_WIFI != 0;
     let has_usb_otg = platform.features() & FEAT_USB_OTG != 0;
 
     if has_display {
-        recovery_display_menu(platform, has_wifi, has_usb_otg, None)
+        recovery_display_menu(platform, has_wifi, has_usb_otg, None, mode)
     } else {
+        log::info!("[recovery] boot mode: {}", mode);
         recovery_console(platform, has_wifi, has_usb_otg)
     }
 }
@@ -195,16 +219,27 @@ pub fn recovery_main(platform: &dyn Platform) -> ! {
 /// (e.g. "NO SD CARD - INSERT AND REBOOT").  Useful when recovery is triggered
 /// due to a boot error rather than a deliberate user action.
 pub fn recovery_main_with_status(platform: &dyn Platform, status: &str) -> ! {
-    log::warn!("[recovery] entering recovery mode — status: {}", status);
+    recovery_main_with_status_mode(platform, status, boot_mode(platform))
+}
+
+/// Like [`recovery_main_with_status`] but with an explicit `mode` so the caller
+/// (e.g. `cyd_boot`, which has already resolved the mode from NVS) can guarantee
+/// the footer matches the runtime it would have dispatched to.
+pub fn recovery_main_with_status_mode(platform: &dyn Platform, status: &str, mode: &str) -> ! {
+    log::warn!(
+        "[recovery] entering recovery mode — status: {} — mode: {}",
+        status,
+        mode
+    );
 
     let has_display = platform.features() & FEAT_DISP_TFT != 0;
     let has_wifi = platform.features() & FEAT_WIFI != 0;
     let has_usb_otg = platform.features() & FEAT_USB_OTG != 0;
 
     if has_display {
-        recovery_display_menu(platform, has_wifi, has_usb_otg, Some(status))
+        recovery_display_menu(platform, has_wifi, has_usb_otg, Some(status), mode)
     } else {
-        log::warn!("[recovery] status: {}", status);
+        log::warn!("[recovery] status: {} — mode: {}", status, mode);
         recovery_console(platform, has_wifi, has_usb_otg)
     }
 }
@@ -227,7 +262,13 @@ fn build_recovery_items(has_display: bool, has_wifi: bool, has_usb_otg: bool) ->
     items
 }
 
-fn recovery_display_menu(platform: &dyn Platform, has_wifi: bool, has_usb_otg: bool, status: Option<&str>) -> ! {
+fn recovery_display_menu(
+    platform: &dyn Platform,
+    has_wifi: bool,
+    has_usb_otg: bool,
+    status: Option<&str>,
+    mode: &str,
+) -> ! {
     let items = build_recovery_items(true, has_wifi, has_usb_otg);
 
     let mut selected: usize = 0;
@@ -235,7 +276,7 @@ fn recovery_display_menu(platform: &dyn Platform, has_wifi: bool, has_usb_otg: b
     let h = platform.display_height();
 
     // Draw initial menu + log over UART
-    recovery_draw_menu(platform, &items, selected, w, h, 0, status);
+    recovery_draw_menu(platform, &items, selected, w, h, 0, status, mode);
     #[cfg(not(feature = "no-uart-recovery"))]
     uart_log_menu(&items, selected);
 
@@ -248,10 +289,10 @@ fn recovery_display_menu(platform: &dyn Platform, has_wifi: bool, has_usb_otg: b
             if let Some(byte) = raw_byte {
                 if let Some(idx) = uart_byte_to_index(byte, items.len()) {
                     selected = idx;
-                    recovery_draw_menu(platform, &items, selected, w, h, 0, status);
+                    recovery_draw_menu(platform, &items, selected, w, h, 0, status, mode);
                     log::info!("[recovery] running: {}", items[selected].label());
                     recovery_run_item(platform, items[selected]);
-                    recovery_draw_menu(platform, &items, selected, w, h, 0, status);
+                    recovery_draw_menu(platform, &items, selected, w, h, 0, status, mode);
                     uart_log_menu(&items, selected);
                     platform.sleep_ms(50);
                     continue;
@@ -262,20 +303,20 @@ fn recovery_display_menu(platform: &dyn Platform, has_wifi: bool, has_usb_otg: b
                     if selected > 0 {
                         selected -= 1;
                     }
-                    recovery_draw_menu(platform, &items, selected, w, h, 0, status);
+                    recovery_draw_menu(platform, &items, selected, w, h, 0, status, mode);
                     uart_log_menu(&items, selected);
                 }
                 Some(Event::BtnDown) => {
                     if selected + 1 < items.len() {
                         selected += 1;
                     }
-                    recovery_draw_menu(platform, &items, selected, w, h, 0, status);
+                    recovery_draw_menu(platform, &items, selected, w, h, 0, status, mode);
                     uart_log_menu(&items, selected);
                 }
                 Some(Event::BtnSelect) => {
                     log::info!("[recovery] running: {}", items[selected].label());
                     recovery_run_item(platform, items[selected]);
-                    recovery_draw_menu(platform, &items, selected, w, h, 0, status);
+                    recovery_draw_menu(platform, &items, selected, w, h, 0, status, mode);
                     uart_log_menu(&items, selected);
                 }
                 _ => {}
@@ -287,17 +328,17 @@ fn recovery_display_menu(platform: &dyn Platform, has_wifi: bool, has_usb_otg: b
                 if selected > 0 {
                     selected -= 1;
                 }
-                recovery_draw_menu(platform, &items, selected, w, h, 0, status);
+                recovery_draw_menu(platform, &items, selected, w, h, 0, status, mode);
             }
             Some(Event::BtnDown) => {
                 if selected + 1 < items.len() {
                     selected += 1;
                 }
-                recovery_draw_menu(platform, &items, selected, w, h, 0, status);
+                recovery_draw_menu(platform, &items, selected, w, h, 0, status, mode);
             }
             Some(Event::BtnSelect) => {
                 recovery_run_item(platform, items[selected]);
-                recovery_draw_menu(platform, &items, selected, w, h, 0, status);
+                recovery_draw_menu(platform, &items, selected, w, h, 0, status, mode);
             }
             _ => {}
         }
@@ -313,6 +354,7 @@ fn recovery_draw_menu(
     h: u16,
     _band: u16,
     status: Option<&str>,
+    mode: &str,
 ) {
     // ── Layout constants (pixels) ──────────────────────────────────────────
     // Header block: 2px top padding + 8px title + 2px gap + 1px border = 13 rows (0..=12)
@@ -428,10 +470,33 @@ fn recovery_draw_menu(
             }
         }
 
-        // ── Footer status text (amber) ─────────────────────────────────────
+        // ── Footer: boot mode (cyan) + status message (amber) ───────────────
+        // The mode line tells the user which runtime recovery will hand off to
+        // (and which kind of flashpoint.rom it therefore expects).
+        {
+            const MODE_COLOR: u16 = 0x07FF; // cyan
+            let mode_str = if mode == BOOT_MODE_LUA {
+                "MODE: LUA"
+            } else {
+                "MODE: WASM"
+            };
+            let text_y = footer_border_y + 2;
+            if y >= text_y && y < text_y + 8 {
+                let char_row = (y - text_y) as u8;
+                let lx = text_x_center(w, mode_str);
+                draw_text_row(
+                    &mut row[..w as usize * 2],
+                    lx,
+                    mode_str,
+                    char_row,
+                    MODE_COLOR,
+                    COLOR_BG,
+                );
+            }
+        }
         if let Some(msg) = status {
             const STATUS_COLOR: u16 = 0xFFE0; // amber
-            let text_y = footer_border_y + 2;
+            let text_y = footer_border_y + 11;
             if y >= text_y && y < text_y + 8 {
                 let char_row = (y - text_y) as u8;
                 let lx = text_x_center(w, msg);
