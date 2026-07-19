@@ -95,8 +95,8 @@ enum Task {
 
     /// Build the firmware image and flash it to a connected device
     Flash {
-        /// Serial port e.g. /dev/ttyUSB0
-        #[arg(long)]
+        /// Serial port e.g. /dev/ttyUSB0 (auto-detected if omitted)
+        #[arg(long, default_value = "")]
         port: String,
 
         /// Board target: esp32-cyd | esp32s3-xteink
@@ -114,15 +114,15 @@ enum Task {
 
     /// Open a serial monitor to watch device output (Ctrl+] to exit)
     Monitor {
-        /// Serial port e.g. /dev/ttyUSB0
-        #[arg(long, default_value = "/dev/ttyUSB0")]
+        /// Serial port e.g. /dev/ttyUSB0 (auto-detected if omitted)
+        #[arg(long, default_value = "")]
         port: String,
     },
 
     /// Open an interactive serial console (minicom) to the device
     Console {
-        /// Serial port e.g. /dev/ttyUSB0
-        #[arg(long, default_value = "/dev/ttyUSB0")]
+        /// Serial port e.g. /dev/ttyUSB0 (auto-detected if omitted)
+        #[arg(long, default_value = "")]
         port: String,
 
         /// Baud rate (defaults to ESPFLASH_BAUD or 115200)
@@ -132,8 +132,8 @@ enum Task {
 
     /// Capture device serial output non-interactively (no TTY required)
     ConsoleCapture {
-        /// Serial port e.g. /dev/ttyUSB0
-        #[arg(long, default_value = "/dev/ttyUSB0")]
+        /// Serial port e.g. /dev/ttyUSB0 (auto-detected if omitted)
+        #[arg(long, default_value = "")]
         port: String,
 
         /// Baud rate (defaults to ESPFLASH_BAUD or 115200)
@@ -155,8 +155,8 @@ enum Task {
 
     /// Flash the firmware to a device, then open the interactive console
     FlashMonitor {
-        /// Serial port e.g. /dev/ttyUSB0
-        #[arg(long)]
+        /// Serial port e.g. /dev/ttyUSB0 (auto-detected if omitted)
+        #[arg(long, default_value = "")]
         port: String,
 
         /// Board target: esp32-cyd | esp32s3-xteink
@@ -201,6 +201,9 @@ enum Task {
 
     /// Parse and validate a flashpoint.rom file
     Verify { input: PathBuf },
+
+    /// List serial ports and identify connected ESP32 devices
+    Detect,
 }
 
 // ─── Main ────────────────────────────────────────────────────────────────────
@@ -240,23 +243,53 @@ fn main() {
             board,
             embed_boot,
             clean,
-        } => cmd_flash(&port, &board, embed_boot, clean),
-        Task::Monitor { port } => cmd_monitor(&port),
-        Task::Console { port, baud } => cmd_console(&port, baud),
+        } => {
+            let port = resolve_port(&port).unwrap_or_else(|e| {
+                eprintln!("xtask error: {e}");
+                std::process::exit(1);
+            });
+            cmd_flash(&port, &board, embed_boot, clean)
+        }
+        Task::Monitor { port } => {
+            let port = resolve_port(&port).unwrap_or_else(|e| {
+                eprintln!("xtask error: {e}");
+                std::process::exit(1);
+            });
+            cmd_monitor(&port)
+        }
+        Task::Console { port, baud } => {
+            let port = resolve_port(&port).unwrap_or_else(|e| {
+                eprintln!("xtask error: {e}");
+                std::process::exit(1);
+            });
+            cmd_console(&port, baud)
+        }
         Task::ConsoleCapture {
             port,
             baud,
             duration,
             reset,
             log,
-        } => cmd_console_capture(&port, baud, duration, reset, log.as_deref()),
+        } => {
+            let port = resolve_port(&port).unwrap_or_else(|e| {
+                eprintln!("xtask error: {e}");
+                std::process::exit(1);
+            });
+            cmd_console_capture(&port, baud, duration, reset, log.as_deref())
+        }
         Task::FlashMonitor {
             port,
             board,
             embed_boot,
             clean,
             baud,
-        } => cmd_flash_monitor(&port, &board, embed_boot, clean, baud),
+        } => {
+            let port = resolve_port(&port).unwrap_or_else(|e| {
+                eprintln!("xtask error: {e}");
+                std::process::exit(1);
+            });
+            cmd_flash_monitor(&port, &board, embed_boot, clean, baud)
+        }
         Task::Pack {
             platform,
             version,
@@ -279,6 +312,7 @@ fn main() {
             &output,
         ),
         Task::Verify { input } => rom::do_verify(&input),
+        Task::Detect => cmd_detect(),
     };
     if let Err(e) = result {
         eprintln!("xtask error: {e}");
@@ -340,6 +374,109 @@ fn cmd_setup() -> Result<(), String> {
         return Err("missing dependencies".into());
     }
     Ok(())
+}
+
+/// List serial ports and try to identify connected ESP32 devices.
+///
+/// Enumerates the usual Linux/Mac device nodes (/dev/ttyUSB*, /dev/ttyACM*,
+/// /dev/tty.usb*) and runs `espflash board-info` on each to report which one
+/// is an ESP32. Prints the first ESP32 port as the suggested default.
+fn cmd_detect() -> Result<(), String> {
+    println!("==> scanning serial ports for an ESP32...");
+
+    let mut ports: Vec<String> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir("/dev") {
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("ttyUSB")
+                || name.starts_with("ttyACM")
+                || name.starts_with("tty.usb")
+            {
+                ports.push(format!("/dev/{name}"));
+            }
+        }
+    }
+    ports.sort();
+    ports.dedup();
+
+    if ports.is_empty() {
+        println!("  No serial ports found (/dev/ttyUSB*, /dev/ttyACM*).");
+        println!("  Is the device plugged in? Check `lsusb` for a CH340/CP210x bridge.");
+        return Ok(());
+    }
+
+    println!("  Found {} port(s):", ports.len());
+    let mut esp_port: Option<String> = None;
+    for p in &ports {
+        print!("    {p} ... ");
+        // espflash board-info connects and reports the chip; ignore its own
+        // version banner on stderr.
+        let out = Command::new("espflash")
+            .args(["board-info", "--port", p])
+            .output();
+        match out {
+            Ok(o) if o.status.success() => {
+                let stdout = String::from_utf8_lossy(&o.stdout);
+                if stdout.contains("esp32") || stdout.contains("esp32s3") || stdout.contains("esp32c") {
+                    println!("ESP32 ✓");
+                    if esp_port.is_none() {
+                        esp_port = Some(p.clone());
+                    }
+                } else {
+                    println!("not an ESP32");
+                }
+            }
+            _ => println!("(no response / not a serial device)"),
+        }
+    }
+
+    match esp_port {
+        Some(p) => {
+            println!("\n==> Use: cargo xtask flash --port {p} --board esp32-cyd");
+            println!("==> Or:  cargo xtask console --port {p}");
+        }
+        None => {
+            println!("\nNo ESP32 detected on any port. If the device is connected,");
+            println!("check drivers/udev (scripts/99-flashpoint.rules) and `lsusb`.");
+        }
+    }
+    Ok(())
+}
+
+/// Resolve a port argument: if empty, auto-detect the first ESP32 serial port.
+/// Returns an error if no port is given and none can be detected.
+fn resolve_port(port: &str) -> Result<String, String> {
+    if !port.is_empty() {
+        return Ok(port.to_string());
+    }
+    // Scan the usual device nodes for an ESP32.
+    let mut ports: Vec<String> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir("/dev") {
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("ttyUSB") || name.starts_with("ttyACM") || name.starts_with("tty.usb") {
+                ports.push(format!("/dev/{name}"));
+            }
+        }
+    }
+    ports.sort();
+    for p in &ports {
+        let out = Command::new("espflash")
+            .args(["board-info", "--port", p])
+            .output();
+        if let Ok(o) = out {
+            if o.status.success() {
+                let s = String::from_utf8_lossy(&o.stdout);
+                if s.contains("esp32") {
+                    println!("==> auto-detected ESP32 on {p}");
+                    return Ok(p.clone());
+                }
+            }
+        }
+    }
+    Err("no --port given and no ESP32 auto-detected. Connect the device or pass --port.".into())
 }
 
 fn which(bin: &str) -> bool {

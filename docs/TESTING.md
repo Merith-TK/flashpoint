@@ -71,10 +71,17 @@ cargo xtask emu-run
 
 ### Check the device is reachable
 ```sh
-export PATH="$HOME/.cargo/bin:$PATH"
+# Auto-detect the ESP32 port (lists serial ports, identifies ESP32)
+cargo xtask detect
+
+# Or check a specific port directly
 espflash board-info --port /dev/ttyUSB0
 ```
 Expected: `Chip type: esp32 (revision v3.1)`, `Flash size: 4MB`, `Security features: None`.
+
+All port-taking commands (`flash`, `console`, `console-capture`, `monitor`,
+`flash-monitor`) **auto-detect** the ESP32 port when `--port` is omitted, so
+you usually don't need to specify it.
 
 ### Flash the firmware (Stage 1 + HAL)
 ```sh
@@ -165,6 +172,7 @@ Removes the SD card dependency — the kernel is stored in internal flash.
 | Command | What it does |
 |---------|-------------|
 | `cargo xtask setup` | Check all build dependencies |
+| `cargo xtask detect` | List serial ports and identify the connected ESP32 |
 | `cargo xtask build-boot` | Build kernel → pack as `flashpoint.rom` |
 | `cargo xtask build-flash --board esp32-cyd` | Build CYD firmware (Stage 1 + HAL stubs) |
 | `cargo xtask build-flash --board esp32-cyd --embed-boot` | Same + embed kernel |
