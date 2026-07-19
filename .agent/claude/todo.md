@@ -114,3 +114,27 @@ Plans exist in `.copilot/plans/07` through `15`.
 - The esp toolchain (`+esp`) does NOT ship a prebuilt `xtensa-esp32-espidf` std; always build with
   `-Zbuild-std=std,panic_abort`. `firmware` builds must run from the `firmware/` dir so
   `firmware/.cargo/config.toml` (ldproxy linker) is picked up. Source `.env.sh` first.
+
+## Hardware Boot Test — CYD (2026-07-19) ✅ ALIVE
+
+Flashed `target/xtensa-esp32-espidf/release/firmware` (board-cyd, release) to the connected
+CYD (ESP32 rev v3.1, 4MB flash, CH340 on `/dev/ttyUSB0`). Captured boot over serial.
+
+### Result
+- ESP-IDF v5.3.2 2nd-stage bootloader loads app from `factory` @ 0x10000.
+- `FLASHPOINT v0.1.0 [CYD]` banner prints → board-cyd `main` + feature gate (`BOARD_FEATURES`)
+  initialized, reaches the GPIO0 (boot/recovery button) probe.
+- Log ends at `gpio: GPIO[0]| InputEn: 1 ...` — expected: `cyd_boot` is the stub path
+  (Violation #2 not yet implemented); no SD probe / header validation / kernel dispatch yet.
+- Confirms the firmware runs on real hardware and the toolchain/flash/monitor pipeline works.
+
+### Serial access notes (no sudo)
+- User is in `uucp` group but the shell session hadn't re-logged in; wrap espflash/reader with
+  `sg uucp -c "..."`.
+- `espflash monitor` fails ("Failed to initialize input reader") in non-interactive shells.
+  Use a pyserial reader instead: open port @115200, pulse EN via `rts=True→False` (DTR=BOOT idle
+  low), then read ~12s. CYD console = UART0 @ 115200.
+
+### Next
+- Violation #2: implement SD-probe → validate_header/verify_crc32 → dispatch in `cyd_boot` so the
+  hardware path matches the proven QEMU chain.
