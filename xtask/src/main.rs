@@ -395,7 +395,7 @@ fn cmd_emu_build(output: &Path) -> Result<(), String> {
 
     // Step 2: compile firmware with board-qemu feature + ROM embedded
     println!(
-        "==> compiling firmware (board-qemu, FLASHPOINT_ROM={})",
+        "==> compiling firmware (board-qemu, FLASHPOINT_ROM_PATH={})",
         rom.display()
     );
     run(esp_cmd("cargo")
@@ -409,9 +409,12 @@ fn cmd_emu_build(output: &Path) -> Result<(), String> {
             "--features",
             "board-qemu",
             "--release",
+            // build-std is required: the prebuilt xtensa-esp32-espidf std is
+            // not shipped with the esp toolchain; it is compiled from source.
+            "-Zbuild-std=std,panic_abort",
         ])
         .current_dir(workspace_root().join("firmware"))
-        .env("FLASHPOINT_ROM", rom.to_str().unwrap()))?;
+        .env("FLASHPOINT_ROM_PATH", rom.to_str().unwrap()))?;
 
     let bin = workspace_root().join("target/xtensa-esp32-espidf/release/firmware");
 

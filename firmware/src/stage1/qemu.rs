@@ -19,7 +19,7 @@ pub fn qemu_boot() -> ! {
         }
         Err(e) => {
             log::error!("[stage1] header validation failed: {:?}", e);
-            log::error!("[stage1] rebuild with FLASHPOINT_ROM set for full E2E");
+            log::error!("[stage1] rebuild with FLASHPOINT_ROM_PATH set for full E2E");
             loop {}
         }
     };
