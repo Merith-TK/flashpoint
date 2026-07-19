@@ -634,10 +634,16 @@ fn run(cmd: &mut Command) -> Result<(), String> {
             cmd.env("LIBCLANG_PATH", &libclang);
         }
     }
-    if let Some(gcc_bin) = detect_gcc_bin() {
-        let path = std::env::var("PATH").unwrap_or_default();
-        cmd.env("PATH", format!("{}:{path}", gcc_bin.display()));
+    // Prepend the esp toolchain bin dir so its `rustc`/`rustdoc` are used (not a
+    // system rustc that may be shadowing on PATH), then the Xtensa GCC bin dir.
+    let mut path = std::env::var("PATH").unwrap_or_default();
+    if let Some(esp_bin) = detect_esp_bin() {
+        path = format!("{}:{path}", esp_bin.display());
     }
+    if let Some(gcc_bin) = detect_gcc_bin() {
+        path = format!("{}:{path}", gcc_bin.display());
+    }
+    cmd.env("PATH", path);
 
     let status: ExitStatus = cmd
         .status()
@@ -648,11 +654,35 @@ fn run(cmd: &mut Command) -> Result<(), String> {
     Ok(())
 }
 
-/// Spawn a cargo command using the `+esp` toolchain for Xtensa cross-compilation.
+/// Spawn a cargo command using the `esp` toolchain for Xtensa cross-compilation.
+///
+/// Resolves the esp toolchain's cargo by absolute path
+/// (`~/.rustup/toolchains/esp/bin/cargo`) so the matching `rustc` is always
+/// used regardless of how `cargo` is resolved on PATH. This avoids two failure
+/// modes seen in the wild:
+///   * `cargo +esp` fails with "no such command: +esp" when `cargo` on PATH is
+///     a standalone binary instead of the rustup shim (e.g. `/usr/bin` precedes
+///     `~/.cargo/bin`).
+///   * `rustup run esp cargo` can still pick up a system `rustc` from PATH and
+///     panic, because rustup does not fully isolate the toolchain binaries.
+/// Using the absolute cargo path plus the esp bin dir on PATH (see `run`) is
+/// the deterministic fix.
 fn esp_cmd(program: &str) -> Command {
+    if program == "cargo" {
+        if let Some(esp_cargo) = detect_esp_cargo() {
+            return Command::new(esp_cargo);
+        }
+    }
     let mut cmd = Command::new(program);
     cmd.arg("+esp");
     cmd
+}
+
+/// Absolute path to the esp toolchain's cargo, if installed via espup.
+fn detect_esp_cargo() -> Option<PathBuf> {
+    let home = std::env::var("HOME").ok()?;
+    let cargo = PathBuf::from(home).join(".rustup/toolchains/esp/bin/cargo");
+    cargo.exists().then_some(cargo)
 }
 
 /// Delete the ESP-IDF CMake build output directories for the given target so
@@ -740,6 +770,15 @@ fn detect_gcc_bin() -> Option<PathBuf> {
     let home = std::env::var("HOME").ok()?;
     let base = PathBuf::from(home).join(".rustup/toolchains/esp/xtensa-esp-elf");
     first_child_subpath(&base, "xtensa-esp-elf/bin")
+}
+
+/// Detect the esp toolchain bin dir (`~/.rustup/toolchains/esp/bin`), which
+/// holds the esp `cargo`/`rustc`. Prepending it to PATH keeps the esp `rustc`
+/// from being shadowed by a system rustc.
+fn detect_esp_bin() -> Option<PathBuf> {
+    let home = std::env::var("HOME").ok()?;
+    let bin = PathBuf::from(home).join(".rustup/toolchains/esp/bin");
+    bin.exists().then_some(bin)
 }
 
 fn first_child_subpath(parent: &Path, suffix: &str) -> Option<PathBuf> {
