@@ -100,6 +100,57 @@ fn any_recovery_input(platform: &dyn Platform) -> bool {
     false
 }
 
+/// GRUB-style boot recovery gate.
+///
+/// On power-on the device waits up to `timeout_ms` for *any* input — a UART byte
+/// or a hardware/touch event. If input arrives, returns `true` so the caller can
+/// drop into the recovery menu. If the window elapses with no input, returns
+/// `false` and the caller continues the normal boot.
+///
+/// A `timeout_ms` of `0` disables the gate and returns `false` immediately
+/// (used by headless / automated devices that must boot without delay).
+///
+/// Timing is approximate: we poll in ~20 ms slices rather than reading a
+/// monotonic clock, which keeps the helper portable across HALs that do not
+/// expose a wall-clock. The total wait is within one slice (~20 ms) of
+/// `timeout_ms`.
+pub fn boot_recovery_gate(platform: &dyn Platform, timeout_ms: u32) -> bool {
+    if timeout_ms == 0 {
+        return false;
+    }
+
+    let slice_ms: u32 = 20;
+    let slices = (timeout_ms + slice_ms - 1) / slice_ms; // round up
+
+    log::info!(
+        "[stage1] recovery gate: press any key within {}s to enter recovery",
+        timeout_ms / 1000
+    );
+
+    for _ in 0..slices {
+        // Any hardware event or UART byte cancels the gate. GRUB-style: a single
+        // keypress of *any* byte enters recovery, not just recognised nav keys.
+        #[cfg(not(feature = "no-uart-recovery"))]
+        {
+            let (event, raw) = poll_recovery_input(platform);
+            if event.is_some() || raw.is_some() {
+                log::info!("[stage1] recovery gate: input detected — entering recovery");
+                return true;
+            }
+        }
+        #[cfg(feature = "no-uart-recovery")]
+        {
+            if platform.poll_event().is_some() {
+                log::info!("[stage1] recovery gate: input detected — entering recovery");
+                return true;
+            }
+        }
+        platform.sleep_ms(slice_ms);
+    }
+
+    false
+}
+
 /// Log the recovery menu over UART so serial users can see the options.
 #[cfg(not(feature = "no-uart-recovery"))]
 fn uart_log_menu(items: &[RecoveryItem], selected: usize) {
@@ -717,5 +768,65 @@ fn recovery_console(platform: &dyn Platform, has_wifi: bool, has_usb_otg: bool) 
         log::info!("[recovery] tests complete — rebooting in 3s");
         platform.sleep_ms(3000);
         platform.reboot();
+    }
+}
+
+// ─── Tests ───────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::io::Platform;
+
+    /// Mock platform for gate tests. `uart_byte` is returned once per poll and
+    /// then cleared, so a single byte simulates "one key press". `sleep_calls`
+    /// counts how many times `sleep_ms` was invoked (proxy for elapsed slices).
+    struct GateMock {
+        uart_byte: core::cell::Cell<Option<u8>>,
+        sleep_calls: core::cell::Cell<u32>,
+    }
+
+    impl Platform for GateMock {
+        fn uart_poll_byte(&self) -> Option<u8> {
+            self.uart_byte.take()
+        }
+        fn sleep_ms(&self, _ms: u32) {
+            self.sleep_calls.set(self.sleep_calls.get() + 1);
+        }
+    }
+
+    #[test]
+    fn gate_skips_when_zero() {
+        let m = GateMock {
+            uart_byte: core::cell::Cell::new(Some(b'x')),
+            sleep_calls: core::cell::Cell::new(0),
+        };
+        // timeout 0 disables the gate entirely, even if input is pending.
+        assert!(!boot_recovery_gate(&m, 0));
+        assert_eq!(m.sleep_calls.get(), 0);
+    }
+
+    #[test]
+    fn gate_returns_true_on_input() {
+        let m = GateMock {
+            uart_byte: core::cell::Cell::new(Some(b'x')),
+            sleep_calls: core::cell::Cell::new(0),
+        };
+        // A pending byte on the first poll cancels the gate immediately.
+        assert!(boot_recovery_gate(&m, DEFAULT_BOOT_GATE_MS));
+        // Should not have waited the full window.
+        assert!(m.sleep_calls.get() < (DEFAULT_BOOT_GATE_MS / 20));
+    }
+
+    #[test]
+    fn gate_times_out_without_input() {
+        let m = GateMock {
+            uart_byte: core::cell::Cell::new(None),
+            sleep_calls: core::cell::Cell::new(0),
+        };
+        // No input → gate elapses and returns false after ~timeout slices.
+        assert!(!boot_recovery_gate(&m, DEFAULT_BOOT_GATE_MS));
+        // Should have polled for the full window (within one slice).
+        assert!(m.sleep_calls.get() >= (DEFAULT_BOOT_GATE_MS / 20));
     }
 }

@@ -34,3 +34,14 @@ pub const FEAT_PSRAM: u64 = 1 << 24;
 pub const FEAT_BATTERY: u64 = 1 << 25;
 
 pub const PLATFORM_PTR_ADDR: usize = 0x3FFB_0000;
+
+/// Default duration (ms) of the GRUB-style boot recovery gate. On power-on the
+/// device waits this long for any UART byte / hardware input; if seen, it drops
+/// into the recovery menu instead of continuing the normal boot.
+pub const DEFAULT_BOOT_GATE_MS: u32 = 5000;
+
+/// NVS namespace + key used to override `DEFAULT_BOOT_GATE_MS`. A value of `0`
+/// disables the gate entirely (for headless / automated devices that must boot
+/// instantly). Stored as a decimal string under the `flashpoint` namespace.
+pub const NVS_NS_BOOT: &str = "flashpoint";
+pub const NVS_KEY_BOOT_GATE_MS: &str = "boot-gate-ms";

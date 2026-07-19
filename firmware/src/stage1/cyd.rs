@@ -19,19 +19,40 @@ pub fn cyd_boot() -> ! {
     let peripherals = Peripherals::take().expect("Peripherals already taken");
     let platform = hal_cyd::CydPlatform::new(peripherals);
 
-    if recovery_held {
-        log::info!("[stage1] BOOT button held — entering recovery mode");
+    // ── Boot recovery gate (GRUB-style) ───────────────────────────────────────
+    // Wait up to the configured timeout for any UART byte / hardware input. A
+    // held BOOT button also forces recovery. The gate runs *before* SD mount so
+    // it covers the "no SD" and "no flashpoint.rom" cases too.
+    //
+    // The timeout is read from inner (ESP-IDF) NVS because SdPlatform — which
+    // routes nvs_* to the SD card — does not exist yet. A value of 0 disables
+    // the gate (headless / automated devices).
+    let gate_ms = platform
+        .nvs_read(common::NVS_NS_BOOT, common::NVS_KEY_BOOT_GATE_MS)
+        .ok()
+        .and_then(|b| core::str::from_utf8(&b).ok().map(|s| s.trim().to_owned()))
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(common::DEFAULT_BOOT_GATE_MS);
+
+    if recovery_held || common::boot_recovery_gate(&platform, gate_ms) {
+        log::info!("[stage1] entering recovery mode (button held or gate key)");
         common::recovery_main(&platform);
     }
 
     // ── SD card is required ───────────────────────────────────────────────────
-    let fs = match crate::fs::mount(&platform) {
+    let mut fs = match crate::fs::mount(&platform) {
         Ok(fs) => fs,
         Err(e) => {
             log::error!("[stage1] no SD card ({:?}) — SD is required for operation", e);
             common::recovery_main_with_status(&platform, "NO SD CARD - INSERT AND REBOOT");
         }
     };
+
+    // ── flashpoint.rom must exist at the SD root ──────────────────────────────
+    if !fs.exists("flashpoint.rom") {
+        log::error!("[stage1] flashpoint.rom not found at SD root");
+        common::recovery_main_with_status(&platform, "NO flashpoint.rom ON SD - INSERT CARD");
+    }
 
     // Wrap platform so nvs_* calls route to SD-backed tinykv stores.
     let sd_plat = crate::sd_platform::SdPlatform::new(&platform, fs);

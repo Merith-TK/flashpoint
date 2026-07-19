@@ -49,6 +49,18 @@ pub fn qemu_boot() -> ! {
 
     let platform = crate::hal::ActivePlatform::new();
 
+    // GRUB-style recovery gate (consistent with real hardware). QEMU has no SD
+    // to recover to, but the gate still lets a developer drop into the menu.
+    let gate_ms = platform
+        .nvs_read(common::NVS_NS_BOOT, common::NVS_KEY_BOOT_GATE_MS)
+        .ok()
+        .and_then(|b| core::str::from_utf8(&b).ok().map(|s| s.trim().to_owned()))
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(common::DEFAULT_BOOT_GATE_MS);
+    if common::boot_recovery_gate(&platform, gate_ms) {
+        common::recovery_main(&platform);
+    }
+
     // QEMU: boot_main is called directly — no cross-binary jump, no ptr write needed.
     // Real hardware (Plan 06): write fat-ptr to PLATFORM_PTR_ADDR then jump to kernel.
     // NOTE: PLATFORM_PTR_ADDR must be verified against the FreeRTOS heap layout before

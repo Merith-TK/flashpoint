@@ -67,7 +67,12 @@ version of everything else.
 2. **Hardware boot path lacks chainload.** `firmware/src/stage1/cyd.rs:26-51` reads a
    `boot-mode` string and jumps to a stub runtime — no SD `flashpoint.rom` probe, no header
    validation, no feature check, no ROM slots. The spec's central invariant only exists on QEMU.
-   → Next candidate after #1.
+   → **PARTIALLY ADDRESSED THIS SESSION.** A GRUB-style boot recovery gate now runs before SD
+   mount on both CYD (`firmware/src/stage1/cyd.rs`) and QEMU (`firmware/src/stage1/qemu.rs`):
+   `common::boot_recovery_gate` waits 5 s for any UART/hardware input (NVS `flashpoint`/
+   `boot-gate-ms` override, `0` disables). CYD also drops to `recovery_main_with_status` when
+   the SD card is missing or `flashpoint.rom` is absent at the SD root (no reboot loop). The
+   remaining chainload work (header validation + ROM slot dispatch) is still TODO.
 3. **NVS security model inverted.** `firmware/src/sd_platform.rs:33-43` + `hal/cyd/src/storage.rs:1-18`
    redirect all `nvs_*` to plaintext hex files on untrusted SD; real NVS stubbed to `Err`.
    KernelFS trust boundary does not exist.

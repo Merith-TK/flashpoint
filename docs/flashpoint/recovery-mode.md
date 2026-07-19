@@ -1,17 +1,51 @@
 # Flashpoint Recovery Mode
 
-Recovery mode is entered by holding the **BOOT button (IO0)** while the device powers on or resets. It is also entered automatically when no valid ROM is found in either the SD card or internal flash.
+Every Flashpoint device boots through a **GRUB-style recovery gate**: on power-on it
+waits `DEFAULT_BOOT_GATE_MS` (5 s) for any UART byte or hardware input. If input
+arrives, it drops into the recovery menu instead of continuing the normal boot.
+Otherwise it proceeds to load the ROM.
 
-**UART console access is always active** in recovery mode (both display-equipped and console-only paths) unless explicitly disabled via the `no-uart-recovery` build feature.
+Recovery mode is also entered by holding the **BOOT button (IO0)** while the device
+powers on or resets, and automatically when the boot prerequisites are missing (no SD
+card, or no `flashpoint.rom` at the SD root).
+
+**UART console access is always active** in recovery mode (both display-equipped and
+console-only paths) unless explicitly disabled via the `no-uart-recovery` build feature.
 
 ---
 
 ## Architecture
 
-- **Core recovery logic** lives in `common/src/lib.rs` — fully hardware-agnostic.
-- **HAL-specific activation**: how recovery mode is entered (CYD: BOOT button IO0, QEMU: no hardware trigger) is defined in `firmware/src/stage1.rs` per-board.
-- **HAL-specific control**: `uart_poll_byte()` on the Platform trait provides serial input; each HAL implements it for its UART hardware.
-- **Unified input**: `poll_recovery_input()` checks both hardware events (touch/buttons via `poll_event()`) and UART bytes, so all recovery options work via serial regardless of display availability.
+- **Core recovery logic** lives in `common/src/recovery.rs` — fully hardware-agnostic.
+  - `boot_recovery_gate(platform, timeout_ms)` — the GRUB-style boot gate (returns
+    `true` if the user requested recovery; `timeout_ms == 0` disables it).
+  - `recovery_main(platform)` — full recovery menu (display + UART).
+  - `recovery_main_with_status(platform, status)` — recovery menu with a persistent
+    status notice (used for "NO SD CARD" / "NO flashpoint.rom" cases).
+  - `poll_recovery_input()` — unified input (hardware events + UART bytes).
+- **HAL-specific activation**: how recovery mode is entered is defined per-board in
+  `firmware/src/stage1/cyd.rs` (CYD) and `firmware/src/stage1/qemu.rs` (QEMU). Both
+  run the boot gate before mounting the SD card.
+- **HAL-specific control**: `uart_poll_byte()` on the Platform trait provides serial
+  input; each HAL implements it for its UART hardware.
+
+---
+
+## Boot Recovery Gate
+
+On every boot, before the SD card is mounted, the device logs:
+
+```
+[stage1] recovery gate: press any key within 5s to enter recovery
+```
+
+- Any UART byte **or** hardware/touch event during the window cancels the boot and
+  enters the recovery menu (GRUB-style — the timer stops on first input).
+- If the window elapses with no input, the device continues the normal boot.
+- The BOOT button (IO0) held at reset also forces recovery, independent of the gate.
+- The gate timeout is read from NVS (`flashpoint` / `boot-gate-ms`) and defaults to
+  `DEFAULT_BOOT_GATE_MS` (5000 ms). A value of `0` disables the gate entirely — for
+  headless / automated devices that must boot without delay.
 
 ---
 
@@ -19,10 +53,16 @@ Recovery mode is entered by holding the **BOOT button (IO0)** while the device p
 
 | Condition | Behaviour |
 |-----------|-----------|
+| Any key during the 5 s boot gate | Enters recovery immediately |
 | BOOT button held at reset | Enters recovery immediately, skips ROM search |
-| No ROM on SD card AND no ROM in internal flash | Enters recovery after exhausting all boot options |
+| No SD card mounted | Enters recovery with status `NO SD CARD - INSERT AND REBOOT` |
+| SD mounted but no `flashpoint.rom` at root | Enters recovery with status `NO flashpoint.rom ON SD - INSERT CARD` |
 | SD ROM header invalid | Logs warning, falls through to internal flash, then recovery if that also fails |
 | Internal flash ROM header invalid | Logs error, enters recovery |
+
+All automatic entry paths display a **persistent notice** and do **not** reboot-loop —
+the device stays in recovery until the user intervenes (inserts SD / ROM, or selects
+REBOOT).
 
 ---
 
