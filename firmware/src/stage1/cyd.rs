@@ -19,6 +19,15 @@ pub fn cyd_boot() -> ! {
     let peripherals = Peripherals::take().expect("Peripherals already taken");
     let platform = hal_cyd::CydPlatform::new(peripherals);
 
+    // ── Anti-boot-loop guard ──────────────────────────────────────────────────
+    // If the previous boot set the "boot started" flag in RTC slow memory but
+    // never cleared it, that boot crashed (e.g. HardFault in the SD/exFAT mount
+    // path). Don't loop — drop into recovery so the user can intervene.
+    if crate::rtc_guard::rtc_guard::previous_boot_crashed() {
+        log::error!("[stage1] BOOT FAILED — previous attempt crashed before ROM dispatch");
+        common::recovery_main_with_status(&platform, "BOOT CRASHED - HOLD BOOT BTN TO RECOVER");
+    }
+
     // ── Boot recovery gate (GRUB-style) ───────────────────────────────────────
     // Wait up to the configured timeout for any UART byte / hardware input. A
     // held BOOT button also forces recovery. The gate runs *before* SD mount so
@@ -39,9 +48,18 @@ pub fn cyd_boot() -> ! {
         common::recovery_main(&platform);
     }
 
+    // Gate passed — record that we are now in the risky part of boot. If we
+    // HardFault before `clear_boot_started()` (called after ROM dispatch), the
+    // next reset will see this flag and drop into recovery instead of looping.
+    crate::rtc_guard::rtc_guard::mark_boot_started();
+
     // ── SD card is required ───────────────────────────────────────────────────
+    log::info!("[stage1] SD mount...");
     let mut fs = match crate::fs::mount(&platform) {
-        Ok(fs) => fs,
+        Ok(fs) => {
+            log::info!("[stage1] SD mount ok");
+            fs
+        }
         Err(e) => {
             log::error!("[stage1] no SD card ({:?}) — SD is required for operation", e);
             common::recovery_main_with_status(&platform, "NO SD CARD - INSERT AND REBOOT");
@@ -81,6 +99,11 @@ pub fn cyd_boot() -> ! {
         payload_offset,
         payload_len
     );
+
+    // ROM validated and about to be dispatched — boot has succeeded. Clear the
+    // anti-loop flag so a normal reboot (e.g. from the runtime) won't be
+    // mistaken for a crash on the next power-on.
+    crate::rtc_guard::rtc_guard::clear_boot_started();
 
     // Wrap platform so nvs_* calls route to SD-backed tinykv stores.
     let sd_plat = crate::sd_platform::SdPlatform::new(&platform, fs);

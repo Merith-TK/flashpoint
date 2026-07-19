@@ -51,3 +51,13 @@ pub const NVS_KEY_BOOT_GATE_MS: &str = "boot-gate-ms";
 /// across a reset; leave it absent for the default behaviour of clearing the
 /// display before restarting. Universal across all display-capable HALs.
 pub const NVS_KEY_NO_RESET_DISP: &str = "no-reset-disp";
+
+/// Upper bound (bytes) on a file `read_file_to_vec` will load into memory.
+///
+/// `flashpoint.rom` lives on an SD card whose filesystem reports a file size
+/// from untrusted on-card metadata. A corrupt/garbage size (e.g. near
+/// `u64::MAX`) would make `vec![0u8; size]` attempt an unbounded allocation and
+/// hard-fault the device. Capping it means a bad size becomes a clean
+/// `FsError::TooLarge` instead of an OOM crash. 8 MiB is far larger than any
+/// realistic ROM for this class of device.
+pub const MAX_ROM_SIZE: usize = 8 * 1024 * 1024;

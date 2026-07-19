@@ -27,12 +27,15 @@ pub struct ExFatFs<'a> {
 
 impl<'a> ExFatFs<'a> {
     pub fn mount(platform: &'a dyn Platform, lba_offset: u32) -> Result<Self, FsError> {
+        log::info!("[fs/exfat] mounting at LBA offset {}", lba_offset);
         let dev = PlatformBlockDevice::with_offset(platform, lba_offset);
         let mut fs = ExFs::new(dev);
+        log::info!("[fs/exfat] calling exfat_slim mount...");
         fs.mount().map_err(|e| {
             log::error!("[fs/exfat] mount failed: {:?}", e);
             FsError::InvalidFilesystem
         })?;
+        log::info!("[fs/exfat] mount ok");
         Ok(Self { inner: Some(fs) })
     }
 

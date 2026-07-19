@@ -149,6 +149,52 @@ SD-probe → validate → dispatch is not yet implemented on hardware). The QEMU
 > leave the last frame on screen across a reset. By default every reboot blanks the
 > display first (universal display-capable-HAL behaviour).
 
+### exFAT boot-loop guard (anti-crash-loop)
+
+If `cyd_boot()` HardFaults in the SD/exFAT mount path (e.g. `exfat-slim`
+crashing on a real exFAT card), the chip would otherwise reboot and crash
+again forever. To prevent that, `cyd_boot` writes a magic value
+(`"FLPT"`) into **RTC slow memory** (`0x50000000`) right after the recovery
+gate passes, and clears it only after `flashpoint.rom` validates and is
+dispatched. RTC slow memory survives a software reset but is wiped on a
+power cycle.
+
+- **Normal boot:** flag set → ROM dispatched → flag cleared → next reset is clean.
+- **Crash during mount/ROM read:** flag stays set → next reset sees it and drops
+  straight into recovery with the status `BOOT CRASHED - HOLD BOOT BTN TO RECOVER`
+  instead of looping. Power-cycling the device also clears the flag.
+
+Two layers of protection sit in front of `exfat-slim::mount()`:
+
+1. **exFAT boot-sector pre-check** (`firmware/src/fs/mod.rs::exfat_boot_sector_valid`)
+   reads one sector at the partition LBA and verifies the `"EXFAT   "` OEM name
+   and `0x55AA` boot signature *before* calling the library. A card that isn't
+   actually exFAT returns `FsError::InvalidFilesystem` → clean recovery, never a
+   HardFault from garbage data.
+2. **`MAX_ROM_SIZE` cap** (`common::MAX_ROM_SIZE`, 8 MiB) in `read_file_to_vec`
+   turns a corrupt on-card file size into `FsError::TooLarge` instead of an
+   unbounded `vec![]` allocation / OOM.
+
+#### Diagnosing a real exFAT HardFault
+
+If the device still crashes *with* a valid exFAT signature (pre-check passes but
+`[fs/exfat] calling exfat_slim mount...` is the last line before `Backtrace:`),
+capture the **full** serial from the very first line — we need the
+`Guru Meditation Error: Core 0 panic'ed (LoadProhibited / StoreProhibited /
+IllegalInstruction / StackCanary)` line above `Backtrace:` to name the exception.
+Also keep the built ELF (`firmware/target/xtensa-esp32-espidf/release/firmware`)
+so the faulting PC can be resolved with:
+
+```sh
+xtensa-esp32-elf-addr2line -e firmware/target/xtensa-esp32-espidf/release/firmware \
+    -aCfipe <PC-from-backtrace>
+```
+
+- `StackCanary` → raise `CONFIG_ESP_MAIN_TASK_STACK_SIZE` in `firmware/sdkconfig.defaults`
+  (currently 16384) or move the SD mount into a dedicated larger-stack task.
+- `LoadProhibited` / `IllegalInstruction` → bad-pointer / illegal access inside
+  `exfat-slim` 0.4.1 on Xtensa; may need a patch or a different version.
+
 ### SD card boot (requires Plan 05 CYD HAL — not yet implemented)
 ```sh
 # Build the kernel

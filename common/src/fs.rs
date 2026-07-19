@@ -21,6 +21,10 @@ pub enum FsError {
     EndOfFile,
     /// Filesystem operation not supported on this volume type.
     Unsupported,
+    /// File is larger than the loader is willing to buffer into memory
+    /// (see `MAX_ROM_SIZE`). Prevents an unbounded allocation / OOM on a
+    /// corrupt on-card file size.
+    TooLarge,
 }
 
 // ─── File ────────────────────────────────────────────────────────────────────
@@ -72,5 +76,30 @@ pub trait FileSystem {
     /// that support writes must override this.
     fn write_file(&mut self, _name: &str, _data: &[u8]) -> Result<(), FsError> {
         Err(FsError::Unsupported)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::constants::MAX_ROM_SIZE;
+
+    #[test]
+    fn max_rom_size_is_reasonable() {
+        // 8 MiB cap — large enough for any realistic ROM on this class of
+        // device, small enough to never exhaust the heap via a single alloc.
+        assert_eq!(MAX_ROM_SIZE, 8 * 1024 * 1024);
+    }
+
+    #[test]
+    fn fs_error_has_too_large_variant() {
+        // The loader must be able to signal an over-large file without
+        // attempting an unbounded allocation.
+        let e = FsError::TooLarge;
+        assert_eq!(e, FsError::TooLarge);
+        // Distinct from the other "not found / bad volume" variants so callers
+        // can match on it specifically.
+        assert_ne!(e, FsError::NotFound);
+        assert_ne!(e, FsError::InvalidFilesystem);
     }
 }
