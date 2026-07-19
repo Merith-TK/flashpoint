@@ -85,9 +85,32 @@ Plans exist in `.copilot/plans/07` through `15`.
 ### Verification
 - `cargo test -p common` → 10 pass. `cargo test -p xtask` → 12 pass.
 - `cargo check -p common --no-default-features` → clean.
-- firmware not buildable here (no xtensa target); verified by inspection + common e2e tests.
+- **Committed 2026-07-19 (dcd479c).** ESP toolchain installed same session (espup + build-std), so
+  `firmware` now compiles in-environment for both board-qemu and board-cyd.
 
 ### Lesson (for future sessions)
 - When fixing "capability truth has no home": declare ONE const per board in the HAL crate; derive
   both the boot gate and `Platform::features()` from it. Never advertise a feature bit without a
   backing trait method. UART is the guaranteed fallback for boot/debug notices.
+
+## Violation #4 Fix — xtask env var mismatch (2026-07-19) ✅ DONE
+
+**Residual:** `xtask` set `FLASHPOINT_ROM`; firmware reads `FLASHPOINT_ROM_PATH` via
+`include_bytes!(env!(...))` → emu-build/emu-run could never compile board-qemu firmware.
+
+### What changed
+- `xtask/src/main.rs`: `cmd_emu_build` now sets `FLASHPOINT_ROM_PATH` (correct name) and passes
+  `-Zbuild-std=std,panic_abort` (prebuilt xtensa-esp32-espidf std isn't shipped; built from source).
+- `firmware/src/stage1/qemu.rs`: error message now references `FLASHPOINT_ROM_PATH`.
+
+### Verification (real, in-environment)
+- `cargo xtask emu-build` → merged `emulator/flash.bin` produced.
+- `cargo xtask emu-run` → QEMU boots full chain: `[stage1] header OK`, `checksum OK`,
+  `boot_main` reaches event loop. Feature gate (Violation #1) exercised live.
+- `firmware` board-cyd compiles → ready to flash the connected CYD.
+- Committed as bca1541.
+
+### Lesson (for future sessions)
+- The esp toolchain (`+esp`) does NOT ship a prebuilt `xtensa-esp32-espidf` std; always build with
+  `-Zbuild-std=std,panic_abort`. `firmware` builds must run from the `firmware/` dir so
+  `firmware/.cargo/config.toml` (ldproxy linker) is picked up. Source `.env.sh` first.
