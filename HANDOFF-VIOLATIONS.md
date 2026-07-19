@@ -261,7 +261,17 @@ pub fn warn_missing_features(provided: u64, desired: u64)        // UART warn if
   cargo +esp build --target xtensa-esp32-espidf --no-default-features --features board-qemu -Zbuild-std=std,panic_abort
   ```
   - Must run from `firmware/` so `firmware/.cargo/config.toml` (ldproxy linker) is picked up.
-  - `cargo xtask emu-build` / `emu-run` now do all of this for you (incl. `-Zbuild-std`).
+  - `cargo xtask emu-build` / `emu-run` / `build-flash` / `flash` now do all of this for you
+    (incl. `-Zbuild-std`). The `flash`/`build-flash` path was previously broken (missing
+    `-Zbuild-std`); fixed 2026-07-19.
+- **Device console tasks** (2026-07-19): `cargo xtask console` (interactive minicom),
+  `cargo xtask console-capture` (non-interactive pyserial reader — agent/CI path, no TTY),
+  `cargo xtask flash-monitor` (flash + open console). `console-capture` is what lets the agent
+  read the device without an interactive terminal. `scripts/console-capture.py` is the backend.
+- **Serial permissions:** CH340 = `/dev/ttyUSB0`, `root:uucp` 0660. `scripts/99-flashpoint.rules`
+  (CH340 + CP210x + CH9102 → `uucp`, 0660) installed by `scripts/install-deps.sh` (root) grants
+  direct access. Otherwise wrap with `sg uucp -c "..."`. `espflash monitor` needs an interactive
+  TTY and fails in non-interactive shells — use `console`/`console-capture` instead.
 - `cargo test -p common` and `cargo test -p xtask` run on a plain host toolchain (no esp target
   needed) — use these as the fast feedback loop.
 

@@ -119,6 +119,63 @@ enum Task {
         port: String,
     },
 
+    /// Open an interactive serial console (minicom) to the device
+    Console {
+        /// Serial port e.g. /dev/ttyUSB0
+        #[arg(long, default_value = "/dev/ttyUSB0")]
+        port: String,
+
+        /// Baud rate (defaults to ESPFLASH_BAUD or 115200)
+        #[arg(long)]
+        baud: Option<u32>,
+    },
+
+    /// Capture device serial output non-interactively (no TTY required)
+    ConsoleCapture {
+        /// Serial port e.g. /dev/ttyUSB0
+        #[arg(long, default_value = "/dev/ttyUSB0")]
+        port: String,
+
+        /// Baud rate (defaults to ESPFLASH_BAUD or 115200)
+        #[arg(long)]
+        baud: Option<u32>,
+
+        /// How long to capture, in seconds
+        #[arg(long, default_value_t = 12)]
+        duration: u64,
+
+        /// Pulse EN to reset the chip before capturing (on by default; pass --no-reset to disable)
+        #[arg(long, default_value_t = true)]
+        reset: bool,
+
+        /// Also append output to this log file
+        #[arg(long)]
+        log: Option<PathBuf>,
+    },
+
+    /// Flash the firmware to a device, then open the interactive console
+    FlashMonitor {
+        /// Serial port e.g. /dev/ttyUSB0
+        #[arg(long)]
+        port: String,
+
+        /// Board target: esp32-cyd | esp32s3-xteink
+        #[arg(long, default_value = "esp32-cyd")]
+        board: String,
+
+        /// Also embed the kernel before flashing
+        #[arg(long)]
+        embed_boot: bool,
+
+        /// Delete the ESP-IDF CMake build cache before compiling
+        #[arg(long)]
+        clean: bool,
+
+        /// Baud rate for the console (defaults to ESPFLASH_BAUD or 115200)
+        #[arg(long)]
+        baud: Option<u32>,
+    },
+
     /// Wrap a raw binary with a Flashpoint ROM header → flashpoint.rom
     Pack {
         #[arg(long)]
@@ -185,6 +242,21 @@ fn main() {
             clean,
         } => cmd_flash(&port, &board, embed_boot, clean),
         Task::Monitor { port } => cmd_monitor(&port),
+        Task::Console { port, baud } => cmd_console(&port, baud),
+        Task::ConsoleCapture {
+            port,
+            baud,
+            duration,
+            reset,
+            log,
+        } => cmd_console_capture(&port, baud, duration, reset, log.as_deref()),
+        Task::FlashMonitor {
+            port,
+            board,
+            embed_boot,
+            clean,
+            baud,
+        } => cmd_flash_monitor(&port, &board, embed_boot, clean, baud),
         Task::Pack {
             platform,
             version,
@@ -331,8 +403,18 @@ fn cmd_build_flash(
     }
 
     let mut cmd = esp_cmd("cargo");
-    cmd.args(["build", "-p", "firmware", "--target", target, "--release"])
-        .current_dir(workspace_root().join("firmware"));
+    cmd.args([
+        "build",
+        "-p",
+        "firmware",
+        "--target",
+        target,
+        "--release",
+        // build-std is required: the prebuilt xtensa-esp32-espidf std is
+        // not shipped with the esp toolchain; it is compiled from source.
+        "-Zbuild-std=std,panic_abort",
+    ])
+    .current_dir(workspace_root().join("firmware"));
 
     if embed_boot {
         let rom = match bootrom_path {
@@ -473,6 +555,74 @@ fn cmd_flash(port: &str, board: &str, embed_boot: bool, clean: bool) -> Result<(
 
     println!("==> flashing {} to {port}", bin.display());
     run(Command::new("espflash").args(["flash", "--port", port, bin.to_str().unwrap()]))
+}
+
+// ─── console ───────────────────────────────────────────────────────────────────
+
+/// Resolve the console baud rate: explicit arg > ESPFLASH_BAUD env > 115200.
+fn console_baud(baud: Option<u32>) -> u32 {
+    baud
+        .or_else(|| std::env::var("ESPFLASH_BAUD").ok().and_then(|v| v.parse().ok()))
+        .unwrap_or(115200)
+}
+
+/// Open an interactive serial console (minicom) to the device.
+///
+/// `minicom -D <port> -b <baud>` connects directly with no saved config, so it
+/// works without a `.minirc` file. Requires a real TTY (for you, not the agent).
+fn cmd_console(port: &str, baud: Option<u32>) -> Result<(), String> {
+    let baud = console_baud(baud);
+    println!("==> opening console on {port} @ {baud} baud (minicom; Ctrl+A then Q to quit)");
+    run(Command::new("minicom").args(["-D", port, "-b", &baud.to_string()]))
+}
+
+/// Capture device serial output non-interactively (no TTY required).
+///
+/// Delegates to `scripts/console-capture.py`, a pyserial reader that can reset
+/// the chip and stream output to stdout + an optional log file. This is the
+/// agent/CI path: it works without an interactive terminal.
+fn cmd_console_capture(
+    port: &str,
+    baud: Option<u32>,
+    duration: u64,
+    reset: bool,
+    log: Option<&Path>,
+) -> Result<(), String> {
+    let baud = console_baud(baud);
+    let script = workspace_root().join("scripts/console-capture.py");
+    if !script.exists() {
+        return Err(format!(
+            "missing {} — run `cargo xtask setup` or restore scripts/console-capture.py",
+            script.display()
+        ));
+    }
+    println!("==> capturing {port} @ {baud} baud for {duration}s (reset={reset})");
+    let mut cmd = Command::new("python3");
+    cmd.arg(&script)
+        .arg("--port")
+        .arg(port)
+        .arg("--baud")
+        .arg(baud.to_string())
+        .arg("--duration")
+        .arg(duration.to_string())
+        .arg("--reset")
+        .arg(if reset { "1" } else { "0" });
+    if let Some(log) = log {
+        cmd.arg("--log").arg(log);
+    }
+    run(&mut cmd)
+}
+
+/// Flash the firmware, then open the interactive console.
+fn cmd_flash_monitor(
+    port: &str,
+    board: &str,
+    embed_boot: bool,
+    clean: bool,
+    baud: Option<u32>,
+) -> Result<(), String> {
+    cmd_flash(port, board, embed_boot, clean)?;
+    cmd_console(port, baud)
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────

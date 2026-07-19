@@ -1,0 +1,17 @@
+# Flashpoint udev rules — grant the 'uucp' group access to ESP32 USB-serial
+# bridges so flashing/monitoring does not require root or `sg uucp`.
+#
+# Install (as root):
+#     cp scripts/99-flashpoint.rules /etc/udev/rules.d/
+#     udevadm control --reload
+#     udevadm trigger
+# Then unplug/replug the device (or log out/in) for the group change to apply.
+
+# QinHeng CH340/CH341 (used by the Cheap Yellow Display / CYD)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", GROUP="uucp", MODE="0660"
+
+# Silicon Labs CP210x (used by some ESP32 dev boards)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", GROUP="uucp", MODE="0660"
+
+# WCH CH9102 (newer CYD variants)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", GROUP="uucp", MODE="0660"

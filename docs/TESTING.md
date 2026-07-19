@@ -81,23 +81,54 @@ Expected: `Chip type: esp32 (revision v3.1)`, `Flash size: 4MB`, `Security featu
 cargo xtask flash --port /dev/ttyUSB0 --board esp32-cyd
 ```
 
-### Open serial monitor
+### Open the console
+
+Two ways to talk to the device over serial:
+
 ```sh
-cargo xtask monitor --port /dev/ttyUSB0
-# Ctrl+] to exit
+# Interactive console (minicom) — for you, needs a real terminal
+cargo xtask console --port /dev/ttyUSB0
+# Ctrl+A then Q to quit
+
+# Non-interactive capture — for the agent / CI, no TTY required
+cargo xtask console-capture --port /dev/ttyUSB0 --duration 12
+# add --no-reset to skip the EN reset pulse; --log file.log to tee to a file
+
+# Flash, then immediately open the interactive console
+cargo xtask flash-monitor --port /dev/ttyUSB0 --board esp32-cyd
 ```
 
-### Expected serial output (no SD card, no embedded ROM — initial state)
+`monitor` (espflash) is kept for parity but requires an interactive TTY and
+fails in non-interactive shells; prefer `console` (interactive) or
+`console-capture` (automated).
+
+### Serial port permissions
+
+The CH340 shows up as `/dev/ttyUSB0` owned by `root:uucp` (0660). To avoid
+needing `sudo`/`sg uucp` on every command:
+
+```sh
+# One-time (as root): install the udev rule so the 'uucp' group owns the port
+sudo cp scripts/99-flashpoint.rules /etc/udev/rules.d/
+sudo udevadm control --reload && sudo udevadm trigger
+# then replug the device (or log out/in)
 ```
-I (343) firmware: ================================
-I (343) firmware:   FLASHPOINT  v0.1.0  [CYD]
-I (343) firmware: ================================
-I (353) firmware::stage1: [stage1] CYD boot — checking SD card
-I (363) firmware::stage1: [stage1] no SD card — checking internal flash
-E (363) firmware::stage1: [stage1] no internal boot ROM — halting
+
+If you are already in the `uucp` group but the shell session hasn't picked it
+up, wrap the command: `sg uucp -c "cargo xtask console-capture ..."`.
+
+### Expected serial output (current firmware — stub boot path)
 ```
-The device then enters a idle loop (no WDT spam — it yields to FreeRTOS).
-This is the expected "no boot ROM" halt state. Verified on CYD rev3.1.
+I (390) firmware: ================================
+I (400) firmware:   FLASHPOINT  v0.1.0  [CYD]
+I (400) firmware: ================================
+I (410) gpio: GPIO[0]| InputEn: 1| OutputEn: 0| Pullup: 1 ...
+```
+The firmware boots (ESP-IDF v5.3.2 loader → `FLASHPOINT [CYD]` banner),
+initializes the feature gate, and probes GPIO0 (boot/recovery button). It then
+stops: `cyd_boot` is the stub path (Violation #2 — SD-probe → validate →
+dispatch is not yet implemented on hardware). The QEMU path (`emu-run`) is where
+the full chain currently lives. Verified on CYD rev3.1.
 
 ### SD card boot (requires Plan 05 CYD HAL — not yet implemented)
 ```sh
@@ -139,7 +170,10 @@ Removes the SD card dependency — the kernel is stored in internal flash.
 | `cargo xtask build-flash --board esp32-cyd --embed-boot` | Same + embed kernel |
 | `cargo xtask flash --port /dev/ttyUSB0` | Build + flash CYD firmware |
 | `cargo xtask flash --port /dev/ttyUSB0 --embed-boot` | Build + flash with embedded kernel |
-| `cargo xtask monitor --port /dev/ttyUSB0` | Serial monitor (Ctrl+] exits) |
+| `cargo xtask console --port /dev/ttyUSB0` | Interactive serial console (minicom) |
+| `cargo xtask console-capture --port /dev/ttyUSB0 [--duration 12] [--no-reset] [--log f]` | Non-interactive capture (no TTY) |
+| `cargo xtask flash-monitor --port /dev/ttyUSB0` | Flash, then open interactive console |
+| `cargo xtask monitor --port /dev/ttyUSB0` | espflash monitor (needs interactive TTY) |
 | `cargo xtask emu-build` | Build QEMU flash image |
 | `cargo xtask emu-run` | Full QEMU boot (build + run) |
 | `cargo xtask verify <file>` | Parse and validate a `.rom` file |

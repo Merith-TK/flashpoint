@@ -44,6 +44,18 @@ echo "==> Creating libxml2 SONAME compat symlink (esp-clang needs .so.2, Arch sh
 mkdir -p "$HOME/.local/lib"
 ln -sf /usr/lib/libxml2.so.16 "$HOME/.local/lib/libxml2.so.2"
 
+echo "==> Installing udev rule for ESP32 USB-serial bridges (needs root)..."
+if [ "$(id -u)" -eq 0 ]; then
+    cp "$SCRIPT_DIR/99-flashpoint.rules" /etc/udev/rules.d/99-flashpoint.rules
+    udevadm control --reload 2>/dev/null || true
+    udevadm trigger 2>/dev/null || true
+    echo "    udev rule installed; replug the device (or log out/in) to apply."
+else
+    echo "    not root — skipping. To install manually:"
+    echo "      sudo cp $SCRIPT_DIR/99-flashpoint.rules /etc/udev/rules.d/"
+    echo "      sudo udevadm control --reload && sudo udevadm trigger"
+fi
+
 echo "==> Generating $ENV_FILE ..."
 cat > "$ENV_FILE" << ENVEOF
 # flashpoint project environment — source this before running any build/flash commands
