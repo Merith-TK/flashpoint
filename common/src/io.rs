@@ -135,12 +135,12 @@ pub fn reboot(platform: &dyn Platform) -> ! {
 
     if !keep_display {
         if let Err(e) = platform.display_clear() {
-            log::warn!("[reboot] display clear skipped: {:?}", e);
+            warn!("[reboot] display clear skipped: {:?}", e);
         }
     } else {
-        log::info!("[reboot] no-reset-disp set — leaving display as-is");
+        info!("[reboot] no-reset-disp set — leaving display as-is");
     }
 
-    log::info!("[reboot] restarting device");
+    info!("[reboot] restarting device");
     platform.reboot();
 }

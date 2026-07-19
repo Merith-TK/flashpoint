@@ -48,11 +48,39 @@ pub fn cyd_boot() -> ! {
         }
     };
 
-    // ── flashpoint.rom must exist at the SD root ──────────────────────────────
-    if !fs.exists("flashpoint.rom") {
-        log::error!("[stage1] flashpoint.rom not found at SD root");
-        common::recovery_main_with_status(&platform, "NO flashpoint.rom ON SD - INSERT CARD");
-    }
+    // ── Load + validate flashpoint.rom from the SD root ────────────────────────
+    let rom = match crate::fs::read_file_to_vec(&mut *fs, "flashpoint.rom") {
+        Ok(rom) => rom,
+        Err(crate::fs::FsError::NotFound) => {
+            log::error!("[stage1] flashpoint.rom not found at SD root");
+            common::recovery_main_with_status(&platform, "NO flashpoint.rom ON SD - INSERT CARD");
+        }
+        Err(e) => {
+            log::error!("[stage1] failed to read flashpoint.rom: {:?}", e);
+            common::recovery_main_with_status(&platform, "SD READ ERROR - CHECK CARD");
+        }
+    };
+
+    log::info!("[stage1] flashpoint.rom: {} bytes", rom.len());
+    let (payload_offset, payload_len) = match common::check_rom(&rom, crate::hal::BOARD_FEATURES) {
+        Ok(v) => v,
+        Err(e) => {
+            log::error!("[stage1] flashpoint.rom invalid: {:?}", e);
+            let status = match e {
+                common::HeaderError::MissingFeatures => "ROM NEEDS FEATURES THIS DEVICE LACKS",
+                common::HeaderError::WrongPlatform => "ROM IS FOR A DIFFERENT DEVICE",
+                common::HeaderError::ApiIncompatible => "ROM BUILT FOR INCOMPATIBLE VERSION",
+                common::HeaderError::BadChecksum => "ROM CHECKSUM FAILED - CARD CORRUPT?",
+                _ => "INVALID flashpoint.rom - SEE SERIAL",
+            };
+            common::recovery_main_with_status(&platform, status);
+        }
+    };
+    log::info!(
+        "[stage1] flashpoint.rom valid — payload at offset {}, len {}",
+        payload_offset,
+        payload_len
+    );
 
     // Wrap platform so nvs_* calls route to SD-backed tinykv stores.
     let sd_plat = crate::sd_platform::SdPlatform::new(&platform, fs);
@@ -66,6 +94,9 @@ pub fn cyd_boot() -> ! {
 
     log::info!("[stage1] boot mode = {}", mode);
 
+    // Dispatch to the runtime. Actual ROM *execution* is not yet wired (the
+    // runtime stubs drop to recovery), but the boot decision — read, validate
+    // against BOARD_FEATURES, and select a runtime — is now real on hardware.
     match mode.as_str() {
         "lua" => crate::runtime::lua::boot(&sd_plat),
         _ => crate::runtime::wasm::boot(&sd_plat),

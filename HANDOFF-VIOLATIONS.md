@@ -67,12 +67,14 @@ version of everything else.
 2. **Hardware boot path lacks chainload.** `firmware/src/stage1/cyd.rs:26-51` reads a
    `boot-mode` string and jumps to a stub runtime — no SD `flashpoint.rom` probe, no header
    validation, no feature check, no ROM slots. The spec's central invariant only exists on QEMU.
-   → **PARTIALLY ADDRESSED THIS SESSION.** A GRUB-style boot recovery gate now runs before SD
-   mount on both CYD (`firmware/src/stage1/cyd.rs`) and QEMU (`firmware/src/stage1/qemu.rs`):
-   `common::boot_recovery_gate` waits 5 s for any UART/hardware input (NVS `flashpoint`/
-   `boot-gate-ms` override, `0` disables). CYD also drops to `recovery_main_with_status` when
-   the SD card is missing or `flashpoint.rom` is absent at the SD root (no reboot loop). The
-   remaining chainload work (header validation + ROM slot dispatch) is still TODO.
+   → **MOSTLY ADDRESSED THIS SESSION.** The CYD boot path now mounts the SD, reads
+   `flashpoint.rom` from the root, and runs it through `common::check_rom()` (shared with QEMU)
+   which validates the header against `BOARD_FEATURES`, verifies CRC32, and warns on missing
+   (desired) features. Invalid/again-missing ROMs drop to `recovery_main_with_status` with a
+   specific notice (missing features / wrong platform / incompatible version / bad checksum /
+   SD read error). A valid ROM is dispatched to the `boot-mode`-selected runtime (wasm/lua).
+   The **only** remaining gap is actual ROM *execution* — the runtime stubs (`runtime/wasm.rs`,
+   `runtime/lua.rs`) still log and drop to recovery rather than loading/jumping to the payload.
 3. **NVS security model inverted.** `firmware/src/sd_platform.rs:33-43` + `hal/cyd/src/storage.rs:1-18`
    redirect all `nvs_*` to plaintext hex files on untrusted SD; real NVS stubbed to `Err`.
    KernelFS trust boundary does not exist.

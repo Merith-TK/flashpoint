@@ -25,7 +25,8 @@ pub mod exfat;
 
 pub(crate) mod block;
 
-use common::{FileSystem, FsError, Platform};
+pub use common::FsError;
+use common::{FileSystem, Platform};
 
 // MBR partition type bytes
 const PART_EXFAT: u8 = 0x07;
@@ -104,4 +105,26 @@ fn mount_fat<'a>(platform: &'a dyn Platform) -> Result<Box<dyn FileSystem + 'a>,
 #[cfg(not(feature = "embedded-sdmmc"))]
 fn mount_fat<'a>(_platform: &'a dyn Platform) -> Result<Box<dyn FileSystem + 'a>, FsError> {
     Err(FsError::Unsupported)
+}
+
+/// Read an entire file from the mounted filesystem into a `Vec<u8>`.
+///
+/// Used by the boot path to load `flashpoint.rom` from the SD card root. Returns
+/// `Err(FsError::NotFound)` if the file does not exist, or `Err(FsError::Io)` on a
+/// read error. The buffer is truncated to the actual bytes read (handles short
+/// reads / trailing zeros gracefully).
+pub fn read_file_to_vec(fs: &mut dyn FileSystem, name: &str) -> Result<Vec<u8>, FsError> {
+    let mut file = fs.open(name)?;
+    let size = file.size() as usize;
+    let mut buf: Vec<u8> = vec![0u8; size.max(1)];
+    let mut pos = 0;
+    while pos < size {
+        let n = file.read(&mut buf[pos..])?;
+        if n == 0 {
+            break; // EOF
+        }
+        pos += n;
+    }
+    buf.truncate(pos);
+    Ok(buf)
 }

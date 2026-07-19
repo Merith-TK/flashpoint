@@ -73,12 +73,26 @@ during the reset.
 | BOOT button held at reset | Enters recovery immediately, skips ROM search |
 | No SD card mounted | Enters recovery with status `NO SD CARD - INSERT AND REBOOT` |
 | SD mounted but no `flashpoint.rom` at root | Enters recovery with status `NO flashpoint.rom ON SD - INSERT CARD` |
-| SD ROM header invalid | Logs warning, falls through to internal flash, then recovery if that also fails |
-| Internal flash ROM header invalid | Logs error, enters recovery |
+| `flashpoint.rom` read error | Enters recovery with status `SD READ ERROR - CHECK CARD` |
+| `flashpoint.rom` header invalid | Enters recovery with a specific status: `ROM NEEDS FEATURES THIS DEVICE LACKS`, `ROM IS FOR A DIFFERENT DEVICE`, `ROM BUILT FOR INCOMPATIBLE VERSION`, `ROM CHECKSUM FAILED - CARD CORRUPT?`, or `INVALID flashpoint.rom - SEE SERIAL` |
+| `flashpoint.rom` valid | Boot decision passes; dispatched to the selected runtime (wasm/lua) |
 
 All automatic entry paths display a **persistent notice** and do **not** reboot-loop —
 the device stays in recovery until the user intervenes (inserts SD / ROM, or selects
 REBOOT).
+
+---
+
+## Boot Decision (ROM validation)
+
+On CYD, `cyd_boot` now performs the full boot decision that was previously only on
+QEMU: it mounts the SD card, reads `flashpoint.rom` from the root, and runs it through
+`common::check_rom()` — which validates the header against `BOARD_FEATURES` (magic,
+platform, API-version range, **required-feature gate**, payload type/length), verifies
+the CRC32, and emits a soft "degraded mode" warning if the ROM wants features the
+device lacks. A valid ROM is dispatched to the runtime selected by the `boot-mode` NVS
+key (default `wasm`). Actual ROM *execution* is still a stub (the runtime drops to
+recovery), but the read → validate → dispatch chain is real on hardware.
 
 ---
 

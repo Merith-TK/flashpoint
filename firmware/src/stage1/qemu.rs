@@ -6,46 +6,19 @@ static EMBEDDED_ROM: &[u8] = include_bytes!(env!("FLASHPOINT_ROM_PATH"));
 
 #[cfg(feature = "board-qemu")]
 pub fn qemu_boot() -> ! {
-    let payload_offset = match validate_header(
-        EMBEDDED_ROM,
-        crate::hal::BOARD_FEATURES,
-        PLATFORM_ESP32,
-        FLASHPOINT_CURRENT,
-        FLASHPOINT_LAST_BREAKING,
-    ) {
-        Ok(offset) => {
-            log::info!("[stage1] header OK — payload at offset {}", offset);
-            offset
-        }
+    let (payload_offset, payload_len) = match common::check_rom(EMBEDDED_ROM, crate::hal::BOARD_FEATURES) {
+        Ok(v) => v,
         Err(e) => {
             log::error!("[stage1] header validation failed: {:?}", e);
             log::error!("[stage1] rebuild with FLASHPOINT_ROM_PATH set for full E2E");
             loop {}
         }
     };
-
-    // Soft notice: warn (UART) if the ROM wants features this device lacks.
-    // The hard reject for *required* missing features already happened above.
-    let rom_desired = u64::from_le_bytes(
-        EMBEDDED_ROM[OFF_REQUIRED_FEATURES..OFF_REQUIRED_FEATURES + 8]
-            .try_into()
-            .unwrap(),
+    log::info!(
+        "[stage1] header OK — payload at offset {}, len {}",
+        payload_offset,
+        payload_len
     );
-    common::warn_missing_features(crate::hal::BOARD_FEATURES, rom_desired);
-
-    let payload_len = u32::from_le_bytes(
-        EMBEDDED_ROM[OFF_PAYLOAD_LEN..OFF_PAYLOAD_LEN + 4]
-            .try_into()
-            .unwrap(),
-    ) as usize;
-    if let Err(e) = verify_crc32(
-        &EMBEDDED_ROM[..payload_offset],
-        &EMBEDDED_ROM[payload_offset..payload_offset + payload_len],
-    ) {
-        log::error!("[stage1] checksum verification failed: {:?}", e);
-        loop {}
-    }
-    log::info!("[stage1] checksum OK");
 
     let platform = crate::hal::ActivePlatform::new();
 
