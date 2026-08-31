@@ -31,7 +31,7 @@ pub fn qemu_boot() -> ! {
         .and_then(|s| s.parse::<u32>().ok())
         .unwrap_or(common::DEFAULT_BOOT_GATE_MS);
     if common::boot_recovery_gate(&platform, gate_ms) {
-        common::recovery_main(&platform);
+        crate::runtime::protocol::handler_loop(&platform);
     }
 
     // QEMU: boot_main is called directly — no cross-binary jump, no ptr write needed.

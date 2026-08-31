@@ -6,11 +6,13 @@ members = [
     "firmware",
     "hal/cyd",
     "hal/qemu",
+    "flashpoint-cli",
 ]
 # embedded crates target xtensa-esp32-espidf — exclude from default host builds
 default-members = [
     "common",
     "xtask",
+    "flashpoint-cli",
 ]
 resolver = "2"
 

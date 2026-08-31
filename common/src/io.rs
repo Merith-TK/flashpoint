@@ -35,6 +35,37 @@ pub fn esp_idf_uart_poll_byte() -> Option<u8> {
     None
 }
 
+/// Write bytes to UART0 (fd 1 / stdout) via ESP-IDF.
+///
+/// This is the raw write side complement to `esp_idf_uart_poll_byte()`.
+/// Used by the protocol handler to send packets to the host.
+#[cfg(target_os = "espidf")]
+pub fn esp_idf_uart_write(data: &[u8]) {
+    extern "C" {
+        fn write(fd: i32, buf: *const core::ffi::c_void, count: usize) -> isize;
+    }
+    if data.is_empty() {
+        return;
+    }
+    unsafe {
+        let mut written = 0;
+        while written < data.len() {
+            let n = write(
+                1, // fd 1 = stdout = UART0
+                data[written..].as_ptr() as *const core::ffi::c_void,
+                data.len() - written,
+            );
+            if n <= 0 {
+                break; // error or EOF — nothing we can do
+            }
+            written += n as usize;
+        }
+    }
+}
+
+#[cfg(not(target_os = "espidf"))]
+pub fn esp_idf_uart_write(_data: &[u8]) {}
+
 pub trait Platform {
     fn sd_read_sectors(&self, _start: u32, _buf: &mut [u8]) -> Result<(), PlatformError> {
         log::warn!("sd_read_sectors not supported on this device");
@@ -81,6 +112,11 @@ pub trait Platform {
 
     fn uart_poll_byte(&self) -> Option<u8> {
         esp_idf_uart_poll_byte()
+    }
+
+    fn uart_write_bytes(&self, _data: &[u8]) {
+        #[cfg(target_os = "espidf")]
+        esp_idf_uart_write(_data);
     }
 
     fn poll_touch_xy(&self) -> Option<(u16, u16)> {

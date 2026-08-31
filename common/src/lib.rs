@@ -12,6 +12,7 @@ pub mod fs;
 pub mod gfx;
 pub mod header;
 pub mod io;
+pub mod protocol;
 pub mod recovery;
 pub mod types;
 
@@ -24,5 +25,6 @@ pub use fs::*;
 pub use gfx::*;
 pub use header::*;
 pub use io::*;
+pub use protocol::*;
 pub use recovery::*;
 pub use types::*;

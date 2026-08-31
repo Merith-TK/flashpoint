@@ -65,6 +65,11 @@ pub const DEFAULT_BOOT_MODE: &str = "wasm";
 /// Alternate runtime selectable via `NVS_KEY_BOOT_MODE` / recovery menu.
 pub const BOOT_MODE_LUA: &str = "lua";
 
+/// NVS key (under `NVS_NS_BOOT`).  When set to `b"1"`, the next boot will
+/// enter the UART protocol handler instead of the normal boot path.
+/// Cleared by `cyd_boot()` once the device has entered protocol mode.
+pub const NVS_KEY_FORCE_PROTOCOL: &str = "force-protocol";
+
 /// Upper bound (bytes) on a file `read_file_to_vec` will load into memory.
 ///
 /// `flashpoint.rom` lives on an SD card whose filesystem reports a file size

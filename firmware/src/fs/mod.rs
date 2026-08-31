@@ -5,6 +5,10 @@
 ///   - exFAT  → `exfat.rs`  (exfat-slim, for large SDXC cards)
 ///   - FAT32  → `fat.rs`    (embedded-sdmmc, for smaller SD/SDHC cards)
 ///
+/// Feature flags control read/write access per backend:
+///   - `fat32_read` / `fat32_write` — FAT32 read/write via embedded-sdmmc
+///   - `exfat_read` / `exfat_write` — exFAT read/write via exfat-slim
+///
 /// Detection strategy:
 ///   1. Read sector 0.  If bytes 3..11 == "EXFAT   " the card is whole-disk
 ///      exFAT (no MBR).  Mount exFAT.
@@ -17,10 +21,10 @@
 ///
 /// Callers only ever see `Box<dyn common::FileSystem>`.
 
-#[cfg(feature = "embedded-sdmmc")]
+#[cfg(feature = "fat32_read")]
 pub mod fat;
 
-#[cfg(feature = "exfat-slim")]
+#[cfg(feature = "exfat_read")]
 pub mod exfat;
 
 pub(crate) mod block;
@@ -111,7 +115,7 @@ fn exfat_boot_sector_valid(platform: &dyn Platform, lba_offset: u32) -> bool {
     }
 }
 
-#[cfg(feature = "exfat-slim")]
+#[cfg(feature = "exfat_read")]
 fn mount_exfat<'a>(platform: &'a dyn Platform) -> Result<Box<dyn FileSystem + 'a>, FsError> {
     if !exfat_boot_sector_valid(platform, 0) {
         return Err(FsError::InvalidFilesystem);
@@ -119,7 +123,7 @@ fn mount_exfat<'a>(platform: &'a dyn Platform) -> Result<Box<dyn FileSystem + 'a
     exfat::ExFatFs::mount(platform, 0).map(|fs| Box::new(fs) as Box<dyn FileSystem>)
 }
 
-#[cfg(feature = "exfat-slim")]
+#[cfg(feature = "exfat_read")]
 fn mount_exfat_at<'a>(platform: &'a dyn Platform, lba_offset: u32) -> Result<Box<dyn FileSystem + 'a>, FsError> {
     if !exfat_boot_sector_valid(platform, lba_offset) {
         return Err(FsError::InvalidFilesystem);
@@ -127,23 +131,23 @@ fn mount_exfat_at<'a>(platform: &'a dyn Platform, lba_offset: u32) -> Result<Box
     exfat::ExFatFs::mount(platform, lba_offset).map(|fs| Box::new(fs) as Box<dyn FileSystem>)
 }
 
-#[cfg(not(feature = "exfat-slim"))]
+#[cfg(not(feature = "exfat_read"))]
 fn mount_exfat<'a>(_platform: &'a dyn Platform) -> Result<Box<dyn FileSystem + 'a>, FsError> {
     Err(FsError::Unsupported)
 }
 
-#[cfg(not(feature = "exfat-slim"))]
+#[cfg(not(feature = "exfat_read"))]
 fn mount_exfat_at<'a>(_platform: &'a dyn Platform, _lba_offset: u32) -> Result<Box<dyn FileSystem + 'a>, FsError> {
     Err(FsError::Unsupported)
 }
 
-#[cfg(feature = "embedded-sdmmc")]
+#[cfg(feature = "fat32_read")]
 fn mount_fat<'a>(platform: &'a dyn Platform) -> Result<Box<dyn FileSystem + 'a>, FsError> {
     let fs = fat::Fat32Fs::mount(platform)?;
     Ok(Box::new(fs))
 }
 
-#[cfg(not(feature = "embedded-sdmmc"))]
+#[cfg(not(feature = "fat32_read"))]
 fn mount_fat<'a>(_platform: &'a dyn Platform) -> Result<Box<dyn FileSystem + 'a>, FsError> {
     Err(FsError::Unsupported)
 }

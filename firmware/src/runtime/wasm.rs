@@ -5,6 +5,6 @@
 use common::Platform;
 
 pub fn boot(platform: &dyn Platform) -> ! {
-    log::warn!("[wasm] WASM runtime not yet implemented — entering recovery");
-    common::recovery_main(platform)
+    log::warn!("[wasm] WASM runtime not yet implemented — entering protocol handler");
+    crate::runtime::protocol::handler_loop(platform)
 }

@@ -1,0 +1,15 @@
+[package]
+name = "flashpoint-cli"
+version = "0.1.0"
+edition = "2021"
+description = "Flashpoint device management CLI"
+
+[[bin]]
+name = "flashpoint"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+serialport = "4"
+crc = "3"
+libc = "0.2"

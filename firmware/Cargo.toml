@@ -10,10 +10,17 @@ edition.workspace = true
 
 [features]
 default = ["board-cyd"]
-embedded-sdmmc = ["dep:embedded-sdmmc"]
-exfat-slim     = ["dep:exfat-slim"]
-board-cyd  = ["dep:hal-cyd",  "dep:esp-idf-svc", "dep:log", "common/std", "embedded-sdmmc", "exfat-slim", "dep:tinykv"]
-board-qemu = ["dep:hal-qemu", "dep:esp-idf-svc", "dep:log", "common/std", "embedded-sdmmc", "exfat-slim", "dep:tinykv"]
+
+# Filesystem access granularity — each backend has separate read/write flags.
+# The board features pull in the combinations appropriate for that target.
+fat32_read     = ["dep:embedded-sdmmc"]
+fat32_write    = ["fat32_read"]
+exfat_read     = ["dep:exfat-slim"]
+exfat_write    = ["exfat_read"]
+
+board-cyd  = ["dep:hal-cyd", "dep:esp-idf-svc", "dep:log", "common/std", "fat32_read", "fat32_write", "exfat_read", "exfat_write", "dep:tinykv", "lua"]
+board-qemu = ["dep:hal-qemu", "dep:esp-idf-svc", "dep:log", "common/std", "fat32_read", "fat32_write", "exfat_read", "exfat_write", "dep:tinykv", "lua"]
+lua        = ["dep:cc"]
 test-image = ["common/test-image"]
 
 [dependencies]
@@ -34,3 +41,4 @@ esp_idf_sdkconfig_defaults = ["firmware/sdkconfig.defaults"]
 
 [build-dependencies]
 embuild = "0.33"
+cc      = { version = "1", optional = true }

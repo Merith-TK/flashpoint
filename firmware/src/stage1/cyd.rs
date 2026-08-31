@@ -27,17 +27,29 @@ pub fn cyd_boot() -> ! {
     let boot_mode = common::boot_mode(&platform);
     log::info!("[stage1] boot mode = {}", boot_mode);
 
+    // ── Force-protocol check ───────────────────────────────────────────────────
+    // If the host CLI set the `force-protocol` NVS flag (e.g. via `reboot
+    // --recovery`), skip the gate/SD path and drop straight into the protocol
+    // handler.  The flag is consumed once so the *next* normal reboot proceeds
+    // as expected.
+    if platform
+        .nvs_read(common::NVS_NS_BOOT, common::NVS_KEY_FORCE_PROTOCOL)
+        .map(|v| v.as_slice() == b"1")
+        .unwrap_or(false)
+    {
+        log::info!("[stage1] force-protocol flag set — entering protocol handler");
+        // Clear the flag so the *next* normal reboot proceeds as expected.
+        let _ = platform.nvs_write(common::NVS_NS_BOOT, common::NVS_KEY_FORCE_PROTOCOL, b"");
+        crate::runtime::protocol::handler_loop(&platform);
+    }
+
     // ── Anti-boot-loop guard ──────────────────────────────────────────────────
     // If the previous boot set the "boot started" flag in RTC slow memory but
     // never cleared it, that boot crashed (e.g. HardFault in the SD/exFAT mount
     // path). Don't loop — drop into recovery so the user can intervene.
     if crate::rtc_guard::rtc_guard::previous_boot_crashed() {
         log::error!("[stage1] BOOT FAILED — previous attempt crashed before ROM dispatch");
-        common::recovery_main_with_status_mode(
-            &platform,
-            "BOOT CRASHED - HOLD BOOT BTN TO RECOVER",
-            boot_mode,
-        );
+        crate::runtime::protocol::handler_loop(&platform);
     }
 
     // ── Boot recovery gate (GRUB-style) ───────────────────────────────────────
@@ -56,8 +68,11 @@ pub fn cyd_boot() -> ! {
         .unwrap_or(common::DEFAULT_BOOT_GATE_MS);
 
     if recovery_held || common::boot_recovery_gate(&platform, gate_ms) {
-        log::info!("[stage1] entering recovery mode (button held or gate key)");
-        common::recovery_main_with_mode(&platform, boot_mode);
+        log::info!("[stage1] entering recovery mode — protocol handler");
+
+        // Recovery mode = protocol handler.  The host CLI manages the device
+        // from here — list files, push/pull, Lua REPL, etc.
+        crate::runtime::protocol::handler_loop(&platform);
     }
 
     // Gate passed — record that we are now in the risky part of boot. If we
@@ -73,12 +88,8 @@ pub fn cyd_boot() -> ! {
             fs
         }
         Err(e) => {
-            log::error!("[stage1] no SD card ({:?}) — SD is required for operation", e);
-            common::recovery_main_with_status_mode(
-                &platform,
-                "NO SD CARD - INSERT AND REBOOT",
-                boot_mode,
-            );
+            log::error!("[stage1] no SD card ({:?}) — entering protocol handler", e);
+            crate::runtime::protocol::handler_loop(&platform);
         }
     };
 
@@ -86,20 +97,12 @@ pub fn cyd_boot() -> ! {
     let rom = match crate::fs::read_file_to_vec(&mut *fs, "flashpoint.rom") {
         Ok(rom) => rom,
         Err(crate::fs::FsError::NotFound) => {
-            log::error!("[stage1] flashpoint.rom not found at SD root");
-            common::recovery_main_with_status_mode(
-                &platform,
-                "NO flashpoint.rom ON SD - INSERT CARD",
-                boot_mode,
-            );
+            log::error!("[stage1] flashpoint.rom not found at SD root — entering protocol handler");
+            crate::runtime::protocol::handler_loop(&platform);
         }
         Err(e) => {
             log::error!("[stage1] failed to read flashpoint.rom: {:?}", e);
-            common::recovery_main_with_status_mode(
-                &platform,
-                "SD READ ERROR - CHECK CARD",
-                boot_mode,
-            );
+            crate::runtime::protocol::handler_loop(&platform);
         }
     };
 
@@ -108,14 +111,7 @@ pub fn cyd_boot() -> ! {
         Ok(v) => v,
         Err(e) => {
             log::error!("[stage1] flashpoint.rom invalid: {:?}", e);
-            let status = match e {
-                common::HeaderError::MissingFeatures => "ROM NEEDS FEATURES THIS DEVICE LACKS",
-                common::HeaderError::WrongPlatform => "ROM IS FOR A DIFFERENT DEVICE",
-                common::HeaderError::ApiIncompatible => "ROM BUILT FOR INCOMPATIBLE VERSION",
-                common::HeaderError::BadChecksum => "ROM CHECKSUM FAILED - CARD CORRUPT?",
-                _ => "INVALID flashpoint.rom - SEE SERIAL",
-            };
-            common::recovery_main_with_status_mode(&platform, status, boot_mode);
+            crate::runtime::protocol::handler_loop(&platform);
         }
     };
     log::info!(

@@ -34,7 +34,7 @@ impl<'a> PlatformBlockDevice<'a> {
 
 // ─── embedded-sdmmc BlockDevice ──────────────────────────────────────────────
 
-#[cfg(feature = "embedded-sdmmc")]
+#[cfg(feature = "fat32_read")]
 impl<'a> embedded_sdmmc::BlockDevice for PlatformBlockDevice<'a> {
     type Error = PlatformError;
 
@@ -77,7 +77,7 @@ impl<'a> embedded_sdmmc::BlockDevice for PlatformBlockDevice<'a> {
 
 // ─── exfat-slim BlockDevice ───────────────────────────────────────────────────
 
-#[cfg(feature = "exfat-slim")]
+#[cfg(feature = "exfat_read")]
 impl<'a> exfat_slim::blocking::io::BlockDevice for PlatformBlockDevice<'a> {
     type Error = PlatformError;
 

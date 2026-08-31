@@ -65,3 +65,36 @@
 - No device in the sandbox; all on-device verification is the user's. Console is
   non-interactive via `cargo xtask console-capture` (pyserial); `espflash monitor`
   needs an interactive TTY and fails here.
+
+### Build/test environment (2026-08-30 update)
+- The ESP toolchain is at `~/.rustup/toolchains/esp/xtensa-esp-elf/esp-15.2.0_20250920/xtensa-esp-elf/bin/xtensa-esp32-elf-gcc`.
+  Build firmware from the `firmware/` dir with `cargo +esp build --features board-cyd --release --target xtensa-esp32-espidf`.
+  The `firmware/.cargo/config.toml` sets `build-std`, `ESP_IDF_VERSION`, `ldproxy` linker.
+  **Must run from firmware/ dir** — cargo only picks up `.cargo/config.toml` from CWD or parents.
+- Flash with `espflash flash --port /dev/ttyUSB0 target/xtensa-esp32-espidf/release/firmware`.
+- DTR/RTS reset via Python `serial` library toggles GPIO0 (BOOT) on CYD's CH340, which
+  triggers `recovery_held = true` and drops into protocol handler directly (no gate delay).
+- `esp_task_wdt_delete(null)` on ESP-IDF causes undefined behavior if TWDT is disabled
+  via sdkconfig. Always disable WDT in `sdkconfig.defaults` rather than trying to
+  remove tasks at runtime.
+
+### Protocol handler stack overflow (2026-08-30) — ROOT CAUSE
+- **Symptom:** device enters protocol handler, no output, no response to Ping,
+  silent reboot with `TG1WDT_SYS_RESET`.
+- **ROOT CAUSE:** `Packet` struct had `payload: [u8; 65535]` — a 65 KiB inline
+  array. The `Parser` struct also had an identical `payload: [u8; MAX_PAYLOAD]`.
+  Both were placed on the 32 KiB main task stack, causing immediate stack overflow.
+- **FIX:** Changed `Packet.payload` from `[u8; 65535]` to `Vec<u8>` (~32 bytes on
+  stack). Changed `Parser` to accept an external payload buffer via `feed_into(byte, &mut [u8])`.
+  Added `RX_PAYLOAD` and `TX_BUF` statics for the ~65 KiB buffers. `handler_loop`
+  never returns, so statics are safe.
+- **Lesson:** On embedded targets with limited stack (32 KiB), any struct with
+  a 64 KiB+ inline array MUST be heap-allocated or use external storage. The
+  compiler won't warn about stack overflow — it just corrupts memory and crashes.
+  Always check `sizeof` large structs before putting them on the stack.
+
+### `cargo +esp` works (2026-08-30)
+- The `esp` Rust toolchain is installed and `cargo +esp build` works correctly
+  when invoked from the `firmware/` directory. The error "Unsupported target
+  'x86_64-unknown-linux-gnu'" occurs when building from the workspace root
+  because `firmware/.cargo/config.toml` is not found by cargo.

@@ -27,6 +27,26 @@ pub enum FsError {
     TooLarge,
 }
 
+// ─── DirEntry ────────────────────────────────────────────────────────────────
+
+/// A directory entry returned by `list_dir()`.
+pub struct FsDirEntry {
+    /// File or directory name (just the basename, no path prefix).
+    pub name: [u8; 256],
+    /// Number of bytes used in `name`.
+    pub name_len: usize,
+    /// Whether this entry is a directory.
+    pub is_dir: bool,
+    /// File size in bytes (meaningless for directories).
+    pub size: u64,
+}
+
+impl FsDirEntry {
+    pub fn name_str(&self) -> &str {
+        core::str::from_utf8(&self.name[..self.name_len]).unwrap_or("")
+    }
+}
+
 // ─── File ────────────────────────────────────────────────────────────────────
 
 /// An open, readable (and optionally seekable) file.
@@ -58,6 +78,12 @@ pub trait FsFile {
 
     /// Total size of the file in bytes.
     fn size(&self) -> u64;
+
+    /// Write bytes to the file at the current position.
+    /// Default returns `Err(FsError::Unsupported)`.
+    fn write(&mut self, _buf: &[u8]) -> Result<usize, FsError> {
+        Err(FsError::Unsupported)
+    }
 }
 
 // ─── Filesystem ──────────────────────────────────────────────────────────────
@@ -70,11 +96,28 @@ pub trait FileSystem {
     /// Check whether a file exists in the root directory without opening it.
     fn exists(&mut self, name: &str) -> bool;
 
+    /// List directory entries at the given path.
+    /// Empty path or "/" means root directory.
+    /// Calls `cb` for each entry.  Returns the number of entries.
+    fn list_dir(&mut self, _path: &str, _cb: &mut dyn FnMut(&FsDirEntry)) -> Result<usize, FsError> {
+        Err(FsError::Unsupported)
+    }
+
     /// Write (create or overwrite) a file in the root directory with `data`.
     ///
     /// Default implementation returns `Err(FsError::Unsupported)`.  Backends
     /// that support writes must override this.
     fn write_file(&mut self, _name: &str, _data: &[u8]) -> Result<(), FsError> {
+        Err(FsError::Unsupported)
+    }
+
+    /// Remove a file by name.
+    fn remove_file(&mut self, _name: &str) -> Result<(), FsError> {
+        Err(FsError::Unsupported)
+    }
+
+    /// Create a directory.
+    fn mkdir(&mut self, _name: &str) -> Result<(), FsError> {
         Err(FsError::Unsupported)
     }
 }

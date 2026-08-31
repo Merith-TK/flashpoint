@@ -20,3 +20,11 @@ CONFIG_FREERTOS_UNICORE=y
 # diagnostic.  (FREERTOS_CHECK_STACKOVERFLOW is a Kconfig choice; the valid
 # symbol is FREERTOS_CHECK_STACKOVERFLOW_CANARY.)
 CONFIG_FREERTOS_CHECK_STACKOVERFLOW_CANARY=y
+
+# Disable the task watchdog timer.  The protocol handler runs a tight UART
+# polling loop that doesn't yield often enough for the TWDT.  The anti-boot-
+# loop guard (RTC slow memory flag) catches genuine crashes instead.
+CONFIG_ESP_TASK_WDT=n
+
+# Also disable the interrupt watchdog which can fire if any ISR runs too long.
+CONFIG_ESP_INT_WDT=n

@@ -204,6 +204,13 @@ enum Task {
 
     /// List serial ports and identify connected ESP32 devices
     Detect,
+
+    /// Run the flashpoint CLI with forwarded arguments
+    Flashpoint {
+        /// Arguments forwarded to the flashpoint binary
+        #[arg(last = true)]
+        args: Vec<String>,
+    },
 }
 
 // ─── Main ────────────────────────────────────────────────────────────────────
@@ -313,6 +320,7 @@ fn main() {
         ),
         Task::Verify { input } => rom::do_verify(&input),
         Task::Detect => cmd_detect(),
+        Task::Flashpoint { args } => cmd_flashpoint(&args),
     };
     if let Err(e) = result {
         eprintln!("xtask error: {e}");
@@ -442,6 +450,18 @@ fn cmd_detect() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Run the flashpoint CLI binary with forwarded arguments.
+///
+/// Builds the CLI if needed, then executes it with the given args.
+fn cmd_flashpoint(args: &[String]) -> Result<(), String> {
+    let mut cmd = Command::new("cargo");
+    cmd.args(["run", "-p", "flashpoint-cli", "--quiet", "--"]);
+    for arg in args {
+        cmd.arg(arg);
+    }
+    run(&mut cmd)
 }
 
 /// Resolve a port argument: if empty, auto-detect the first ESP32 serial port.

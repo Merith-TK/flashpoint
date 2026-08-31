@@ -8,7 +8,7 @@
 extern crate alloc;
 use alloc::string::String;
 
-use common::{FsError, FsFile, FileSystem as FpFileSystem, Platform};
+use common::{FsDirEntry, FsError, FsFile, FileSystem as FpFileSystem, Platform};
 use exfat_slim::blocking::{
     file::OpenOptions,
     file_system::FileSystem as ExFileSystem,
@@ -76,6 +76,78 @@ impl<'a> FpFileSystem for ExFatFs<'a> {
             false
         }
     }
+
+    fn list_dir(&mut self, path: &str, cb: &mut dyn FnMut(&FsDirEntry)) -> Result<usize, FsError> {
+        let path = if path.is_empty() { "/" } else { path };
+        // Take the FS out of the Option (like open() does) because
+        // DirectoryIterator::next_entry needs &mut FileSystem.
+        let mut fs = self.inner.take().ok_or(FsError::Unsupported)?;
+        let mut iter = match fs.read_dir(path) {
+            Ok(i) => i,
+            Err(e) => {
+                log::error!("[fs/exfat] read_dir({}) failed: {:?}", path, e);
+                self.inner = Some(fs);
+                return Err(FsError::NotFound);
+            }
+        };
+
+        let mut count = 0usize;
+        loop {
+            match iter.next_entry(&mut fs) {
+                Ok(Some(entry)) => {
+                    let name_str = entry.file_name();
+                    let meta = entry.metadata();
+                    let raw = name_str.as_bytes();
+                    let mut de = FsDirEntry {
+                        name: [0u8; 256],
+                        name_len: 0,
+                        is_dir: meta.is_dir(),
+                        size: meta.len(),
+                    };
+                    let len = raw.len().min(255);
+                    de.name[..len].copy_from_slice(&raw[..len]);
+                    de.name_len = len;
+                    cb(&de);
+                    count += 1;
+                }
+                Ok(None) => break, // end of directory
+                Err(e) => {
+                    log::error!("[fs/exfat] next_entry failed: {:?}", e);
+                    break;
+                }
+            }
+        }
+
+        self.inner = Some(fs);
+        Ok(count)
+    }
+
+    fn write_file(&mut self, name: &str, data: &[u8]) -> Result<(), FsError> {
+        let path = Self::to_path(name);
+        let fs = self.inner.as_mut().ok_or(FsError::Unsupported)?;
+        fs.write(&path, data).map_err(|e| {
+            log::error!("[fs/exfat] write({}) failed: {:?}", path, e);
+            FsError::Io
+        })
+    }
+
+    fn remove_file(&mut self, name: &str) -> Result<(), FsError> {
+        let path = Self::to_path(name);
+        let fs = self.inner.as_mut().ok_or(FsError::Unsupported)?;
+        fs.remove_file(&path).map_err(|e| {
+            log::error!("[fs/exfat] remove_file({}) failed: {:?}", path, e);
+            FsError::Io
+        })
+    }
+
+    fn mkdir(&mut self, name: &str) -> Result<(), FsError> {
+        let path = Self::to_path(name);
+        let fs = self.inner.as_mut().ok_or(FsError::Unsupported)?;
+        fs.create_directory(&path).map_err(|e| {
+            log::error!("[fs/exfat] create_directory({}) failed: {:?}", path, e);
+            FsError::Io
+        })
+    }
 }
 
 // ─── ExFatFile ────────────────────────────────────────────────────────────────
@@ -102,5 +174,10 @@ impl<'a> FsFile for ExFatFile<'a> {
 
     fn size(&self) -> u64 {
         self.size
+    }
+
+    fn write(&mut self, buf: &[u8]) -> Result<usize, FsError> {
+        self.file.write(&mut self.fs, buf).map_err(|_| FsError::Io)?;
+        Ok(buf.len())
     }
 }

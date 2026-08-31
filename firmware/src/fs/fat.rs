@@ -5,7 +5,7 @@
 /// in a struct alongside the VolumeManager that owns the actual state.
 /// All raw handles must be explicitly closed; Drop impls handle that here.
 
-use common::{FsError, FsFile, FileSystem, Platform};
+use common::{FsDirEntry, FsError, FsFile, FileSystem, Platform};
 use embedded_sdmmc::{Mode, RawDirectory, RawFile, RawVolume, TimeSource, Timestamp, VolumeIdx, VolumeManager};
 
 use super::block::PlatformBlockDevice;
@@ -92,6 +92,49 @@ impl<'a> FileSystem for Fat32Fs<'a> {
         let result = self.mgr.write(raw_file, data).map_err(|_| FsError::Io);
         let _ = self.mgr.close_file(raw_file);
         result.map(|_| ())
+    }
+
+    fn list_dir(&mut self, path: &str, cb: &mut dyn FnMut(&FsDirEntry)) -> Result<usize, FsError> {
+        let dir = if path.is_empty() || path == "/" {
+            self.raw_root
+        } else {
+            self.mgr.open_dir(self.raw_root, path).map_err(|e| {
+                log::error!("[fs/fat] open_dir({}) failed: {:?}", path, e);
+                FsError::NotFound
+            })?
+        };
+
+        let mut count = 0usize;
+        self.mgr
+            .iterate_dir(dir, |entry| {
+                // Skip . and .. entries
+                if entry.name == embedded_sdmmc::ShortFileName::this_dir()
+                    || entry.name == embedded_sdmmc::ShortFileName::parent_dir()
+                {
+                    return;
+                }
+                let display_name = format!("{}", entry.name);
+                let raw = display_name.as_bytes();
+                let mut de = FsDirEntry {
+                    name: [0u8; 256],
+                    name_len: 0,
+                    is_dir: entry.attributes.is_directory(),
+                    size: entry.size as u64,
+                };
+                let len = raw.len().min(255);
+                de.name[..len].copy_from_slice(&raw[..len]);
+                de.name_len = len;
+                cb(&de);
+                count += 1;
+            })
+            .map_err(|_| FsError::Io)?;
+
+        // If we opened a sub-directory, close it
+        if !path.is_empty() && path != "/" {
+            let _ = self.mgr.close_dir(dir);
+        }
+
+        Ok(count)
     }
 }
 
