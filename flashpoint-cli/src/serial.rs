@@ -23,7 +23,7 @@ impl SerialConnection {
         Ok(Self { port })
     }
 
-    /// Wait for the device version banner ("Flashpoint ...").
+    /// Wait for the device version banner ("Flashpoint ..." or "FLASHPOINT ...").
     /// Returns Ok(true) if banner was found, Ok(false) if timed out (device
     /// may already be in protocol mode from a previous connection).
     pub fn wait_for_banner(&mut self, timeout: Duration) -> Result<bool, Box<dyn std::error::Error>> {
@@ -35,8 +35,8 @@ impl SerialConnection {
             match self.port.read(&mut buf) {
                 Ok(n) if n > 0 => {
                     accumulated.extend_from_slice(&buf[..n]);
-                    let s = String::from_utf8_lossy(&accumulated);
-                    if s.contains("Flashpoint") || s.contains("flashpoint") {
+                    let s = String::from_utf8_lossy(&accumulated).to_lowercase();
+                    if s.contains("flashpoint") {
                         return Ok(true);
                     }
                 }

@@ -6,7 +6,6 @@ pub const SYNC: [u8; 2] = [0xAA, 0x55];
 pub const MAX_PAYLOAD: usize = 65535;
 pub const MAX_PACKET: usize = 2 + 1 + 2 + MAX_PAYLOAD + 1;
 pub const DEFAULT_CHUNK_SIZE: usize = 4096;
-pub const PROTOCOL_VERSION: u32 = 1;
 
 const CRC8: Crc<u8> = Crc::<u8>::new(&CRC_8_MAXIM_DOW);
 
@@ -25,6 +24,9 @@ pub enum Cmd {
     FsWriteDone = 0x15,
     FsMkdir = 0x16,
     FsRemove = 0x17,
+    FsRename = 0x18,
+    FsCopy = 0x19,
+    FsLuaExec = 0x1A,
     DispClear = 0x20,
     DispText = 0x21,
     DispSize = 0x22,
@@ -54,6 +56,9 @@ impl Cmd {
             0x15 => Some(Cmd::FsWriteDone),
             0x16 => Some(Cmd::FsMkdir),
             0x17 => Some(Cmd::FsRemove),
+            0x18 => Some(Cmd::FsRename),
+            0x19 => Some(Cmd::FsCopy),
+            0x1A => Some(Cmd::FsLuaExec),
             0x20 => Some(Cmd::DispClear),
             0x21 => Some(Cmd::DispText),
             0x22 => Some(Cmd::DispSize),
@@ -107,24 +112,4 @@ impl Packet {
     pub fn encoded_len(&self) -> usize {
         2 + 1 + 2 + self.payload.len() + 1
     }
-}
-
-/// Build an OK packet.
-pub fn ok() -> Packet {
-    Packet::new(Cmd::Ok)
-}
-
-/// Build an error packet.
-pub fn err(code: u8, msg: &str) -> Packet {
-    let mut payload = Vec::new();
-    payload.push(code);
-    let msg_bytes = msg.as_bytes();
-    payload.extend_from_slice(&(msg_bytes.len() as u16).to_le_bytes());
-    payload.extend_from_slice(msg_bytes);
-    Packet::with_payload(Cmd::Err, &payload)
-}
-
-/// Build a DATA packet.
-pub fn data(payload: &[u8]) -> Packet {
-    Packet::with_payload(Cmd::Data, payload)
 }

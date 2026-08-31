@@ -28,3 +28,9 @@ CONFIG_ESP_TASK_WDT=n
 
 # Also disable the interrupt watchdog which can fire if any ISR runs too long.
 CONFIG_ESP_INT_WDT=n
+
+# Suppress ESP-IDF UART log output.  The protocol handler uses UART0 for
+# binary communication; ESP-IDF log messages on the same port corrupt the
+# byte stream and cause "Unexpected response" in the host CLI.
+CONFIG_LOG_DEFAULT_LEVEL_NONE=y
+CONFIG_LOG_MAXIMUM_LEVEL=0

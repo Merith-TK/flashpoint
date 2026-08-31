@@ -91,6 +91,22 @@ pub fn warn_missing_features(provided: u64, desired: u64) {
 #[cfg(not(feature = "std"))]
 pub fn warn_missing_features(_provided: u64, _desired: u64) {}
 
+/// `no_std` + alloc variant: same as the `std` version but works without `std`.
+#[cfg(not(feature = "std"))]
+pub fn features_to_names(bits: u64) -> alloc::vec::Vec<&'static str> {
+    let mut names = alloc::vec::Vec::new();
+    if bits & FEAT_WIFI != 0 { names.push("wifi"); }
+    if bits & FEAT_BLE != 0 { names.push("ble"); }
+    if bits & FEAT_USB_OTG != 0 { names.push("usb_otg"); }
+    if bits & FEAT_DISP_TFT != 0 { names.push("disp_tft"); }
+    if bits & FEAT_DISP_EINK != 0 { names.push("disp_eink"); }
+    if bits & FEAT_INPUT_TOUCH != 0 { names.push("input_touch"); }
+    if bits & FEAT_INPUT_BUTTONS != 0 { names.push("input_buttons"); }
+    if bits & FEAT_PSRAM != 0 { names.push("psram"); }
+    if bits & FEAT_BATTERY != 0 { names.push("battery"); }
+    names
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -111,6 +111,15 @@ pub trait FileSystem {
         Err(FsError::Unsupported)
     }
 
+    /// Append `data` to an existing file, or create it if it doesn't exist.
+    ///
+    /// Default implementation returns `Err(FsError::Unsupported)`.  Backends
+    /// that support writes should override this with an efficient append
+    /// (e.g. FAT32 `ReadWriteCreateOrAppend` mode).
+    fn append_file(&mut self, _name: &str, _data: &[u8]) -> Result<(), FsError> {
+        Err(FsError::Unsupported)
+    }
+
     /// Remove a file by name.
     fn remove_file(&mut self, _name: &str) -> Result<(), FsError> {
         Err(FsError::Unsupported)
@@ -120,6 +129,38 @@ pub trait FileSystem {
     fn mkdir(&mut self, _name: &str) -> Result<(), FsError> {
         Err(FsError::Unsupported)
     }
+
+    /// Rename or move a file/directory from `old` to `new`.
+    /// Both paths must be on the same volume (no cross-volume move).
+    fn rename(&mut self, _old: &str, _new: &str) -> Result<(), FsError> {
+        Err(FsError::Unsupported)
+    }
+
+    /// Copy a single file from `src` to `dst`.
+    fn copy(&mut self, _src: &str, _dst: &str) -> Result<(), FsError> {
+        Err(FsError::Unsupported)
+    }
+
+    /// Recursively copy a file or directory tree from `src` to `dst`.
+    fn copy_recursive(&mut self, _src: &str, _dst: &str) -> Result<(), FsError> {
+        Err(FsError::Unsupported)
+    }
+
+    /// Return filesystem metadata (type name, total size, free bytes).
+    /// Default returns `None`; backends override with real data.
+    fn fs_info(&mut self) -> Option<FsInfo> {
+        None
+    }
+}
+
+/// Filesystem metadata returned by `FileSystem::fs_info()`.
+pub struct FsInfo {
+    /// Human-readable filesystem type (e.g. "FAT32", "exFAT").
+    pub fs_type: &'static str,
+    /// Total volume size in bytes.
+    pub total_bytes: u64,
+    /// Free space in bytes (0 if unknown).
+    pub free_bytes: u64,
 }
 
 #[cfg(test)]

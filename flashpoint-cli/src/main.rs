@@ -1,7 +1,8 @@
 /// Flashpoint device management CLI.
 ///
 /// Communicates with the device over UART using the Flashpoint protocol.
-/// Provides: console, reboot, lua REPL, list/push/pull file transfer.
+/// Provides: console, reboot, list/push/pull file transfer.
+/// Lua REPL is accessed via `flashpoint console` then typing `lua`.
 
 mod protocol;
 mod serial;
@@ -32,7 +33,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Open interactive serial console (raw passthrough, Ctrl+Q to exit)
+    /// Open interactive serial console (raw passthrough, Ctrl+Q Q to exit)
     Console,
 
     /// Reboot the device
@@ -41,9 +42,6 @@ enum Command {
         #[arg(long)]
         recovery: bool,
     },
-
-    /// Open interactive Lua REPL
-    Lua,
 
     /// List files on the device SD card
     List {
@@ -70,6 +68,36 @@ enum Command {
         #[arg(long)]
         local: Option<PathBuf>,
     },
+
+    /// Rename/move a file on the device
+    Mv {
+        /// Source path on device
+        src: String,
+
+        /// Destination path on device
+        dst: String,
+    },
+
+    /// Copy a file or directory on the device (recursive)
+    Cp {
+        /// Source path on device
+        src: String,
+
+        /// Destination path on device
+        dst: String,
+    },
+
+    /// Edit a file on the device (pulls to local, opens editor, pushes back)
+    Edit {
+        /// Device file path
+        file: String,
+    },
+
+    /// Execute a Lua file on the device
+    Exec {
+        /// Device file path
+        file: String,
+    },
 }
 
 // ─── Main ────────────────────────────────────────────────────────────────────
@@ -84,10 +112,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     match cli.command {
         Command::Console => commands::console(&port_name, baud),
         Command::Reboot { recovery } => commands::reboot(&port_name, baud, recovery),
-        Command::Lua => commands::lua(&port_name, baud),
         Command::List { path } => commands::list(&port_name, baud, path),
         Command::Push { local, device } => commands::push(&port_name, baud, &local, device.as_deref()),
         Command::Pull { device, local } => commands::pull(&port_name, baud, &device, local.as_deref()),
+        Command::Mv { src, dst } => commands::mv(&port_name, baud, &src, &dst),
+        Command::Cp { src, dst } => commands::cp(&port_name, baud, &src, &dst),
+        Command::Edit { file } => commands::edit(&port_name, baud, &file),
+        Command::Exec { file } => commands::exec(&port_name, baud, &file),
     }
 }
 
@@ -111,9 +142,13 @@ mod commands {
 
     pub fn console(port: &str, baud: u32) -> Result<(), Box<dyn std::error::Error>> {
         let mut conn = SerialConnection::open(port, baud)?;
-        println!("Connecting to device...");
-        conn.wait_for_banner(std::time::Duration::from_secs(3))?;
-        println!("Connected. Press Ctrl+Q to exit.\n");
+        println!("Connecting to device on {}...", port);
+
+        // Give the device a moment to send its banner, then start raw passthrough.
+        // Don't consume the banner — the raw loop will display it.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+
+        println!("Connected. Press Ctrl+Q Q to exit.\n");
 
         let _raw = RawTerminal::new()?;
 
@@ -196,72 +231,6 @@ mod commands {
         Ok(())
     }
 
-    pub fn lua(port: &str, baud: u32) -> Result<(), Box<dyn std::error::Error>> {
-        let mut conn = connect_protocol(port, baud)?;
-
-        // Ping Lua runtime
-        conn.send_command(protocol::Cmd::LuaPing, &[])?;
-        match conn.recv_response(std::time::Duration::from_secs(2)) {
-            Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {
-                println!("Lua runtime connected.");
-            }
-            Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                let msg = parse_err_msg(&pkt);
-                eprintln!("Lua init error: {}", msg);
-                return Ok(());
-            }
-            _ => {
-                eprintln!("No response from device Lua runtime.");
-                return Ok(());
-            }
-        }
-
-        println!("Lua REPL — type code to evaluate, :exit to quit.\n");
-        let stdin = std::io::stdin();
-        let mut line = String::new();
-
-        loop {
-            print!("lua> ");
-            std::io::Write::flush(&mut std::io::stdout())?;
-            line.clear();
-            if stdin.read_line(&mut line)? == 0 {
-                break;
-            }
-
-            let code = line.trim();
-            if code == ":exit" || code == ":quit" {
-                break;
-            }
-            if code.is_empty() {
-                continue;
-            }
-
-            conn.send_command(protocol::Cmd::LuaEval, code.as_bytes())?;
-            match conn.recv_response(std::time::Duration::from_secs(5)) {
-                Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Data => {
-                    let result = String::from_utf8_lossy(pkt.payload());
-                    if !result.is_empty() {
-                        println!("=> {}", result);
-                    }
-                }
-                Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                    let msg = parse_err_msg(&pkt);
-                    eprintln!("Error: {}", msg);
-                }
-                Ok(_) => {
-                    eprintln!("Unexpected response.");
-                }
-                Err(e) => {
-                    eprintln!("Communication error: {}", e);
-                    break;
-                }
-            }
-        }
-
-        println!("Goodbye.");
-        Ok(())
-    }
-
     pub fn list(port: &str, baud: u32, path: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
         let mut conn = connect_protocol(port, baud)?;
 
@@ -335,7 +304,11 @@ mod commands {
         match conn.recv_response(std::time::Duration::from_secs(2)) {
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {}
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                eprintln!("Error: {}", parse_err_msg(&pkt));
+                eprintln!("FsWrite error: {}", parse_err_msg(&pkt));
+                return Ok(());
+            }
+            Ok(None) => {
+                eprintln!("No response to FS_WRITE (device may have rebooted).");
                 return Ok(());
             }
             _ => {
@@ -355,6 +328,14 @@ mod commands {
             conn.send_command(protocol::Cmd::FsWriteChunk, &chunk_payload)?;
             match conn.recv_response(std::time::Duration::from_secs(2)) {
                 Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {}
+                Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
+                    eprintln!("\nChunk {} error: {}", seq, parse_err_msg(&pkt));
+                    return Ok(());
+                }
+                Ok(None) => {
+                    eprintln!("\nChunk {} timed out (device may have rebooted).", seq);
+                    return Ok(());
+                }
                 _ => {
                     eprintln!("\nChunk {} failed.", seq);
                     return Ok(());
@@ -455,6 +436,237 @@ mod commands {
         Ok(())
     }
 
+    pub fn mv(port: &str, baud: u32, src: &str, dst: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let mut conn = connect_protocol(port, baud)?;
+
+        let mut payload = Vec::new();
+        let src_bytes = src.as_bytes();
+        payload.extend_from_slice(&(src_bytes.len() as u16).to_le_bytes());
+        payload.extend_from_slice(src_bytes);
+        payload.extend_from_slice(dst.as_bytes());
+
+        conn.send_command(protocol::Cmd::FsRename, &payload)?;
+        match conn.recv_response(std::time::Duration::from_secs(2)) {
+            Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {
+                println!("Renamed: {} -> {}", src, dst);
+                Ok(())
+            }
+            Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
+                eprintln!("Rename error: {}", parse_err_msg(&pkt));
+                Ok(())
+            }
+            Ok(None) => {
+                eprintln!("No response (device may have rebooted).");
+                Ok(())
+            }
+            _ => {
+                eprintln!("Rename failed.");
+                Ok(())
+            }
+        }
+    }
+
+    pub fn cp(port: &str, baud: u32, src: &str, dst: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let mut conn = connect_protocol(port, baud)?;
+
+        let mut payload = Vec::new();
+        let src_bytes = src.as_bytes();
+        payload.extend_from_slice(&(src_bytes.len() as u16).to_le_bytes());
+        payload.extend_from_slice(src_bytes);
+        payload.extend_from_slice(dst.as_bytes());
+
+        conn.send_command(protocol::Cmd::FsCopy, &payload)?;
+        match conn.recv_response(std::time::Duration::from_secs(5)) {
+            Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {
+                println!("Copied: {} -> {}", src, dst);
+                Ok(())
+            }
+            Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
+                eprintln!("Copy error: {}", parse_err_msg(&pkt));
+                Ok(())
+            }
+            Ok(None) => {
+                eprintln!("No response (device may have rebooted).");
+                Ok(())
+            }
+            _ => {
+                eprintln!("Copy failed.");
+                Ok(())
+            }
+        }
+    }
+
+    pub fn edit(port: &str, baud: u32, file: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let mut conn = connect_protocol(port, baud)?;
+
+        // Step 1: Pull the file to a temp location
+        let temp_path = std::env::temp_dir().join("flashpoint_edit.tmp");
+
+        // Get file size
+        let mut stat_payload = Vec::new();
+        let file_bytes = file.as_bytes();
+        stat_payload.extend_from_slice(&(file_bytes.len() as u16).to_le_bytes());
+        stat_payload.extend_from_slice(file_bytes);
+        conn.send_command(protocol::Cmd::FsStat, &stat_payload)?;
+
+        let file_size = match conn.recv_response(std::time::Duration::from_secs(2)) {
+            Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Data => {
+                let d = pkt.payload();
+                if d.len() >= 8 {
+                    u64::from_le_bytes(d[..8].try_into().unwrap())
+                } else {
+                    0
+                }
+            }
+            _ => 0,
+        };
+
+        // Read the file
+        let mut file_data = Vec::new();
+        let mut offset = 0u64;
+        let chunk_size = 4096u32;
+        while offset < file_size {
+            let mut payload = Vec::new();
+            payload.extend_from_slice(&(file_bytes.len() as u16).to_le_bytes());
+            payload.extend_from_slice(file_bytes);
+            payload.extend_from_slice(&offset.to_le_bytes());
+            payload.extend_from_slice(&chunk_size.to_le_bytes());
+            conn.send_command(protocol::Cmd::FsRead, &payload)?;
+            match conn.recv_response(std::time::Duration::from_secs(2)) {
+                Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Data => {
+                    file_data.extend_from_slice(pkt.payload());
+                    offset += pkt.payload().len() as u64;
+                }
+                _ => break,
+            }
+        }
+
+        if file_data.is_empty() {
+            println!("New file: {}", file);
+        }
+
+        std::fs::write(&temp_path, &file_data)?;
+
+        // Step 2: Open editor
+        let editor = std::env::var("EDITOR")
+            .or_else(|_| std::env::var("VISUAL"))
+            .unwrap_or_else(|_| "vi".to_string());
+
+        println!("Opening {} in {}...", temp_path.display(), editor);
+        let status = std::process::Command::new(&editor)
+            .arg(temp_path.to_str().unwrap())
+            .status()?;
+        if !status.success() {
+            eprintln!("Editor exited with status: {}", status);
+            let _ = std::fs::remove_file(&temp_path);
+            return Ok(());
+        }
+
+        // Step 3: Push the modified file back
+        let modified_data = std::fs::read(&temp_path)?;
+        let _ = std::fs::remove_file(&temp_path);
+
+        // Use existing push logic inline
+        let total_size = modified_data.len() as u64;
+        let file_crc = crc::Crc::<u32>::new(&crc::CRC_32_ISO_HDLC).checksum(&modified_data);
+
+        // FsWrite
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&(file_bytes.len() as u16).to_le_bytes());
+        payload.extend_from_slice(file_bytes);
+        payload.extend_from_slice(&total_size.to_le_bytes());
+        payload.extend_from_slice(&file_crc.to_le_bytes());
+        conn.send_command(protocol::Cmd::FsWrite, &payload)?;
+        match conn.recv_response(std::time::Duration::from_secs(2)) {
+            Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {}
+            _ => {
+                eprintln!("FsWrite failed.");
+                return Ok(());
+            }
+        }
+
+        // Chunks
+        let chunk_size = 4096;
+        let mut offset = 0usize;
+        let mut seq = 0u32;
+        while offset < modified_data.len() {
+            let end = (offset + chunk_size).min(modified_data.len());
+            let chunk = &modified_data[offset..end];
+            let mut chunk_payload = Vec::new();
+            chunk_payload.extend_from_slice(&seq.to_le_bytes());
+            chunk_payload.extend_from_slice(chunk);
+            conn.send_command(protocol::Cmd::FsWriteChunk, &chunk_payload)?;
+            match conn.recv_response(std::time::Duration::from_secs(2)) {
+                Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {}
+                _ => {
+                    eprintln!("Chunk {} failed.", seq);
+                    return Ok(());
+                }
+            }
+            offset = end;
+            seq += 1;
+            let pct = if total_size > 0 { (offset as f64 / total_size as f64 * 100.0) as u32 } else { 100 };
+            print!("\r  {}/{} bytes ({}%)", offset, total_size, pct);
+            std::io::Write::flush(&mut std::io::stdout())?;
+        }
+        println!();
+
+        // FsWriteDone
+        let mut done_payload = Vec::new();
+        done_payload.extend_from_slice(&file_crc.to_le_bytes());
+        conn.send_command(protocol::Cmd::FsWriteDone, &done_payload)?;
+        match conn.recv_response(std::time::Duration::from_secs(2)) {
+            Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {
+                println!("Saved: {}", file);
+                Ok(())
+            }
+            Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
+                eprintln!("Save error: {}", parse_err_msg(&pkt));
+                Ok(())
+            }
+            _ => {
+                eprintln!("Save failed.");
+                Ok(())
+            }
+        }
+    }
+
+    pub fn exec(port: &str, baud: u32, file: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let mut conn = connect_protocol(port, baud)?;
+
+        let mut payload = Vec::new();
+        let file_bytes = file.as_bytes();
+        payload.extend_from_slice(&(file_bytes.len() as u16).to_le_bytes());
+        payload.extend_from_slice(file_bytes);
+
+        conn.send_command(protocol::Cmd::FsLuaExec, &payload)?;
+        match conn.recv_response(std::time::Duration::from_secs(10)) {
+            Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Data => {
+                let output = std::str::from_utf8(pkt.payload()).unwrap_or("(binary output)");
+                if !output.is_empty() {
+                    println!("=> {}", output);
+                }
+                Ok(())
+            }
+            Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {
+                println!("Executed: {}", file);
+                Ok(())
+            }
+            Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
+                eprintln!("Error: {}", parse_err_msg(&pkt));
+                Ok(())
+            }
+            Ok(None) => {
+                eprintln!("No response (device may have rebooted).");
+                Ok(())
+            }
+            _ => {
+                eprintln!("Exec failed.");
+                Ok(())
+            }
+        }
+    }
+
     // ── Helpers ──
 
     fn parse_err_msg(pkt: &protocol::Packet) -> String {
@@ -529,18 +741,19 @@ mod commands {
 
 #[cfg(unix)]
 fn try_read_byte() -> Option<u8> {
-    use std::io::Read;
     use std::os::unix::io::AsRawFd;
-    let mut buf = [0u8; 1];
-    let stdin = std::io::stdin();
-    let fd = stdin.as_raw_fd();
+    let fd = std::io::stdin().as_raw_fd();
     unsafe {
         let flags = libc::fcntl(fd, libc::F_GETFL, 0);
         libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
-        let mut stdin_lock = stdin.lock();
-        let result = stdin_lock.read(&mut buf).ok().filter(|&n| n == 1).map(|_| buf[0]);
+        let mut buf = [0u8; 1];
+        let n = libc::read(fd, buf.as_mut_ptr() as *mut libc::c_void, 1);
         libc::fcntl(fd, libc::F_SETFL, flags);
-        result
+        if n == 1 {
+            Some(buf[0])
+        } else {
+            None
+        }
     }
 }
 

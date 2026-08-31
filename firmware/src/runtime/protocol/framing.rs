@@ -246,15 +246,17 @@ pub fn ok_with(data: &[u8]) -> Packet {
 }
 
 /// Build an error packet.
+///
+/// Uses heap allocation (`Vec`) to avoid a ~65 KiB stack allocation
+/// that would overflow the 32 KiB main task stack on ESP32.
 pub fn err(code: u8, msg: &str) -> Packet {
-    let mut payload = [0u8; MAX_PAYLOAD];
-    payload[0] = code;
     let msg_bytes = msg.as_bytes();
     let msg_len = msg_bytes.len().min(MAX_PAYLOAD - 3);
-    payload[1] = (msg_len & 0xFF) as u8;
-    payload[2] = ((msg_len >> 8) & 0xFF) as u8;
-    payload[3..3 + msg_len].copy_from_slice(&msg_bytes[..msg_len]);
-    Packet::with_payload(Cmd::Err, &payload[..3 + msg_len])
+    let mut payload = Vec::with_capacity(3 + msg_len);
+    payload.push(code);
+    payload.extend_from_slice(&(msg_len as u16).to_le_bytes());
+    payload.extend_from_slice(&msg_bytes[..msg_len]);
+    Packet::with_payload(Cmd::Err, &payload)
 }
 
 /// Build a DATA packet.

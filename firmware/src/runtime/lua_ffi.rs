@@ -18,8 +18,14 @@ pub const LUA_OK: c_int = 0;
 pub const LUA_MULTRET: c_int = -1;
 
 pub const LUA_TNIL: c_int = 0;
+pub const LUA_TBOOLEAN: c_int = 1;
+pub const LUA_TLIGHTUSERDATA: c_int = 2;
 pub const LUA_TNUMBER: c_int = 3;
 pub const LUA_TSTRING: c_int = 4;
+pub const LUA_TTABLE: c_int = 5;
+pub const LUA_TFUNCTION: c_int = 6;
+pub const LUA_TUSERDATA: c_int = 7;
+pub const LUA_TTHREAD: c_int = 8;
 
 // ── State management ────────────────────────────────────────────────────────
 
@@ -131,4 +137,40 @@ pub unsafe fn luaL_loadbuffer(
     name: *const core::ffi::c_char,
 ) -> c_int {
     unsafe { luaL_loadbufferx(L, buff, sz, name, core::ptr::null()) }
+}
+
+// ── Table manipulation ─────────────────────────────────────────────────────
+
+extern "C" {
+    /// Create a new table and push it onto the stack.
+    /// `narray` =预估数组部分元素数, `nrec` = 预估哈希部分元素数.
+    pub fn lua_createtable(L: *mut LuaState, narr: c_int, nrec: c_int);
+    /// Do `t[k] = v` where `v` is at the top of the stack. Pops value.
+    pub fn lua_setfield(L: *mut LuaState, idx: c_int, k: *const core::ffi::c_char);
+    /// Push `t[k]` onto the stack. Returns the type of the pushed value.
+    pub fn lua_getfield(L: *mut LuaState, idx: c_int, k: *const core::ffi::c_char) -> c_int;
+    /// Do `t[n] = v` where `v` is at the top of the stack. Pops value.
+    pub fn lua_rawseti(L: *mut LuaState, idx: c_int, n: core::ffi::c_long);
+    /// Push `t[n]` onto the stack. Returns the type of the pushed value.
+    pub fn lua_rawgeti(L: *mut LuaState, idx: c_int, n: core::ffi::c_long) -> c_int;
+    /// Pops a key from the stack, and pushes a key-value pair from the table
+    /// at the given index (the "next" pair). Returns 0 when no more pairs.
+    pub fn lua_next(L: *mut LuaState, idx: c_int) -> c_int;
+    /// Convert the acceptable index `idx` to an absolute index.
+    pub fn lua_absindex(L: *mut LuaState, idx: c_int) -> c_int;
+    /// Returns the "raw" length of the value at the given index.
+    pub fn lua_rawlen(L: *mut LuaState, idx: c_int) -> c_int;
+}
+
+/// Create a new empty table and push it onto the stack.
+#[inline(always)]
+pub unsafe fn lua_newtable(L: *mut LuaState) {
+    unsafe { lua_createtable(L, 0, 0) }
+}
+
+/// Convenience: push a C function with upvalues from the stack.
+/// Pops `n` values from the stack to use as upvalues.
+#[inline(always)]
+pub unsafe fn lua_pushcclosure_n(L: *mut LuaState, f: LuaCFunction, n: c_int) {
+    unsafe { lua_pushcclosure(L, f, n) }
 }

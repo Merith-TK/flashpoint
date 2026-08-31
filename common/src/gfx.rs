@@ -141,3 +141,69 @@ pub fn display_text(platform: &dyn Platform, x: u16, y: u16, text: &str, fg: u16
             .ok();
     }
 }
+
+/// Draw a filled rectangle at `(x, y)` with size `(w, h)` in the given color.
+///
+/// Clipped to display bounds. Uses the shared row buffer — single-task safe.
+pub fn display_rect(platform: &dyn Platform, x: u16, y: u16, w: u16, h: u16, color: u16) {
+    let disp_w = platform.display_width();
+    let disp_h = platform.display_height();
+    let row = unsafe { row_buf() };
+    let c = color.to_le_bytes();
+
+    // Pre-fill one display-width row with the color.
+    let fill_w = (w as usize).min(disp_w as usize - x as usize);
+    let row_start = x as usize * 2;
+    for i in 0..fill_w {
+        let px = row_start + i * 2;
+        if px + 1 < row.len() {
+            row[px] = c[0];
+            row[px + 1] = c[1];
+        }
+    }
+
+    let draw_w = disp_w as usize * 2;
+    for row_y in y..(y + h).min(disp_h) {
+        // Fill the full display row with 0 (black) outside the rect, color inside.
+        // We pre-filled color at row_start; now blank the rest.
+        for i in (0..draw_w).step_by(2) {
+            if i < row_start || i >= row_start + fill_w * 2 {
+                row[i] = 0;
+                row[i + 1] = 0;
+            }
+        }
+        platform
+            .display_flush(&FrameBuffer {
+                y: row_y,
+                data: &row[..draw_w],
+            })
+            .ok();
+    }
+}
+
+/// Draw a single pixel at `(x, y)` in the given color.
+pub fn display_pixel(platform: &dyn Platform, x: u16, y: u16, color: u16) {
+    let disp_w = platform.display_width();
+    let disp_h = platform.display_height();
+    if x >= disp_w || y >= disp_h {
+        return;
+    }
+    let row = unsafe { row_buf() };
+    let draw_w = disp_w as usize * 2;
+    // Clear the row
+    for i in (0..draw_w).step_by(2) {
+        row[i] = 0;
+        row[i + 1] = 0;
+    }
+    // Set the single pixel
+    let px = x as usize * 2;
+    let c = color.to_le_bytes();
+    row[px] = c[0];
+    row[px + 1] = c[1];
+    platform
+        .display_flush(&FrameBuffer {
+            y,
+            data: &row[..draw_w],
+        })
+        .ok();
+}

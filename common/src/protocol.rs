@@ -52,6 +52,13 @@ pub enum Cmd {
     FsMkdir = 0x16,
     /// Remove file or empty directory. Payload: `{ path_len: u16, path: [u8] }`.
     FsRemove = 0x17,
+    /// Rename or move a file/directory. Payload: `{ old_len: u16, old: [u8], new: [u8] }`.
+    FsRename = 0x18,
+    /// Copy a file or directory recursively. Payload: `{ src_len: u16, src: [u8], dst: [u8] }`.
+    FsCopy = 0x19,
+    /// Execute a Lua file from SD card. Payload: `{ path_len: u16, path: [u8] }`.
+    /// Device reads file, compiles, executes, returns output or error.
+    FsLuaExec = 0x1A,
 
     // ── Display (0x20–0x2F) ──
     /// Clear display to black.
@@ -102,6 +109,9 @@ impl Cmd {
             0x15 => Some(Cmd::FsWriteDone),
             0x16 => Some(Cmd::FsMkdir),
             0x17 => Some(Cmd::FsRemove),
+            0x18 => Some(Cmd::FsRename),
+            0x19 => Some(Cmd::FsCopy),
+            0x1A => Some(Cmd::FsLuaExec),
             0x20 => Some(Cmd::DispClear),
             0x21 => Some(Cmd::DispText),
             0x22 => Some(Cmd::DispSize),
