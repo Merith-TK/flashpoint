@@ -140,6 +140,68 @@ mod commands {
         Ok(conn)
     }
 
+    /// Auto-negotiate a faster baud rate for bulk transfer.
+    ///
+    /// Tries 921600, 460800, 230400 in order: sends SetBaud at the
+    /// current rate, waits for OK, switches locally, and verifies with
+    /// Ping at the new rate. On failure it falls back to the previous
+    /// rate (verifying the device is still there) and tries the next
+    /// candidate. Returns the negotiated rate, or `current` if no
+    /// candidate worked. Only called when the user did not pin --baud.
+    fn negotiate_baud(conn: &mut SerialConnection, current: u32) -> u32 {
+        if current != 115200 {
+            return current;
+        }
+        for candidate in [921_600u32, 460_800, 230_400] {
+            if conn
+                .send_command(protocol::Cmd::SetBaud, &candidate.to_le_bytes())
+                .is_err()
+            {
+                break;
+            }
+            match conn.recv_response(std::time::Duration::from_secs(2)) {
+                Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {}
+                _ => break, // device does not support SetBaud; stay put
+            }
+            // Device switches 100ms after OK.
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            if conn.set_baud_rate(candidate).is_err() {
+                let _ = conn.set_baud_rate(current);
+                break;
+            }
+            if conn.handshake().is_ok() {
+                eprintln!("Negotiated baud: {}", candidate);
+                return candidate;
+            }
+            // Candidate failed: device may or may not have switched.
+            // Try to get back to the known rate before giving up.
+            let _ = conn.set_baud_rate(current);
+            if conn.handshake().is_ok() {
+                continue;
+            }
+            // Device is presumably at the candidate rate but not
+            // answering Ping; restore it blindly.
+            let _ = conn.set_baud_rate(candidate);
+            let _ = conn.send_command(protocol::Cmd::SetBaud, &current.to_le_bytes());
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let _ = conn.set_baud_rate(current);
+            break;
+        }
+        current
+    }
+
+    /// Return the device to 115200 after a negotiated transfer so the
+    /// next console/CLI session finds it at the default rate.
+    fn restore_baud(conn: &mut SerialConnection, negotiated: u32) {
+        if negotiated == 115200 {
+            return;
+        }
+        let _ = conn.send_command(protocol::Cmd::SetBaud, &115200u32.to_le_bytes());
+        let _ = conn.recv_response(std::time::Duration::from_secs(2));
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let _ = conn.set_baud_rate(115200);
+    }
+
     pub fn console(port: &str, baud: u32) -> Result<(), Box<dyn std::error::Error>> {
         let mut conn = SerialConnection::open(port, baud)?;
         println!("Connecting to device on {}...", port);
@@ -172,8 +234,7 @@ mod commands {
                     }
                     // Not 'q' after Ctrl+Q — send the Ctrl+Q and this byte
                     if let Err(e) = conn.write_all(&[0x11, byte]) {
-                        eprintln!("\nWrite error: {}", e);
-                        return Ok(());
+                        return Err(format!("\nWrite error: {}", e).into());
                     }
                     ctrl_q_pending = false;
                 } else if byte == 0x11 {
@@ -181,8 +242,7 @@ mod commands {
                     ctrl_q_pending = true;
                 } else {
                     if let Err(e) = conn.write_all(&[byte]) {
-                        eprintln!("\nWrite error: {}", e);
-                        return Ok(());
+                        return Err(format!("\nWrite error: {}", e).into());
                     }
                 }
             }
@@ -273,10 +333,10 @@ mod commands {
                 }
             }
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                eprintln!("Error: {}", parse_err_msg(&pkt));
+                return Err(format!("Error: {}", parse_err_msg(&pkt)).into());
             }
             _ => {
-                eprintln!("No response from device.");
+                return Err("No response from device.".into());
             }
         }
 
@@ -290,6 +350,14 @@ mod commands {
         println!("Uploading {} ({} bytes) to {}...", local.display(), data.len(), device_path);
 
         let mut conn = connect_protocol(port, baud)?;
+        let negotiated = negotiate_baud(&mut conn, baud);
+        let result = push_inner(&mut conn, &data, device_path);
+        restore_baud(&mut conn, negotiated);
+        result
+    }
+
+    fn push_inner(conn: &mut SerialConnection, data: &[u8], device_path: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let data: Vec<u8> = data.to_vec();
 
         // Build FS_WRITE payload: path_len(u16) + path + size(u64) + crc(u32)
         let path_bytes = device_path.as_bytes();
@@ -304,16 +372,13 @@ mod commands {
         match conn.recv_response(std::time::Duration::from_secs(2)) {
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {}
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                eprintln!("FsWrite error: {}", parse_err_msg(&pkt));
-                return Ok(());
+                return Err(format!("FsWrite error: {}", parse_err_msg(&pkt)).into());
             }
             Ok(None) => {
-                eprintln!("No response to FS_WRITE (device may have rebooted).");
-                return Ok(());
+                return Err(format!("No response to FS_WRITE (device may have rebooted).").into());
             }
             _ => {
-                eprintln!("No response to FS_WRITE.");
-                return Ok(());
+                return Err(format!("No response to FS_WRITE.").into());
             }
         }
 
@@ -329,16 +394,13 @@ mod commands {
             match conn.recv_response(std::time::Duration::from_secs(2)) {
                 Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {}
                 Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                    eprintln!("\nChunk {} error: {}", seq, parse_err_msg(&pkt));
-                    return Ok(());
+                    return Err(format!("\nChunk {} error: {}", seq, parse_err_msg(&pkt)).into());
                 }
                 Ok(None) => {
-                    eprintln!("\nChunk {} timed out (device may have rebooted).", seq);
-                    return Ok(());
+                    return Err(format!("\nChunk {} timed out (device may have rebooted).", seq).into());
                 }
                 _ => {
-                    eprintln!("\nChunk {} failed.", seq);
-                    return Ok(());
+                    return Err(format!("\nChunk {} failed.", seq).into());
                 }
             }
 
@@ -355,10 +417,10 @@ mod commands {
                 println!("Upload complete.");
             }
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                eprintln!("Verify error: {}", parse_err_msg(&pkt));
+                return Err(format!("Verify error: {}", parse_err_msg(&pkt)).into());
             }
             _ => {
-                eprintln!("No final ACK.");
+                return Err("No final ACK.".into());
             }
         }
 
@@ -372,7 +434,13 @@ mod commands {
         };
 
         let mut conn = connect_protocol(port, baud)?;
+        let negotiated = negotiate_baud(&mut conn, baud);
+        let result = pull_inner(&mut conn, device, &local_path);
+        restore_baud(&mut conn, negotiated);
+        result
+    }
 
+    fn pull_inner(conn: &mut SerialConnection, device: &str, local_path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
         // Get file size first via FS_STAT
         let path_bytes = device.as_bytes();
         let mut stat_payload = Vec::with_capacity(2 + path_bytes.len());
@@ -385,12 +453,10 @@ mod commands {
                 u64::from_le_bytes(pkt.payload()[..8].try_into().unwrap())
             }
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                eprintln!("Error: {}", parse_err_msg(&pkt));
-                return Ok(());
+                return Err(format!("Error: {}", parse_err_msg(&pkt)).into());
             }
             _ => {
-                eprintln!("Could not stat file.");
-                return Ok(());
+                return Err(format!("Could not stat file.").into());
             }
         };
 
@@ -415,12 +481,10 @@ mod commands {
                     offset += pkt.payload().len() as u64;
                 }
                 Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                    eprintln!("Read error: {}", parse_err_msg(&pkt));
-                    return Ok(());
+                    return Err(format!("Read error: {}", parse_err_msg(&pkt)).into());
                 }
                 _ => {
-                    eprintln!("Read failed at offset {}.", offset);
-                    return Ok(());
+                    return Err(format!("Read failed at offset {}.", offset).into());
                 }
             }
 
@@ -452,16 +516,13 @@ mod commands {
                 Ok(())
             }
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                eprintln!("Rename error: {}", parse_err_msg(&pkt));
-                Ok(())
+                Err(format!("Rename error: {}", parse_err_msg(&pkt)).into())
             }
             Ok(None) => {
-                eprintln!("No response (device may have rebooted).");
-                Ok(())
+                Err(format!("No response (device may have rebooted).").into())
             }
             _ => {
-                eprintln!("Rename failed.");
-                Ok(())
+                Err(format!("Rename failed.").into())
             }
         }
     }
@@ -482,16 +543,13 @@ mod commands {
                 Ok(())
             }
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                eprintln!("Copy error: {}", parse_err_msg(&pkt));
-                Ok(())
+                Err(format!("Copy error: {}", parse_err_msg(&pkt)).into())
             }
             Ok(None) => {
-                eprintln!("No response (device may have rebooted).");
-                Ok(())
+                Err(format!("No response (device may have rebooted).").into())
             }
             _ => {
-                eprintln!("Copy failed.");
-                Ok(())
+                Err(format!("Copy failed.").into())
             }
         }
     }
@@ -580,8 +638,7 @@ mod commands {
         match conn.recv_response(std::time::Duration::from_secs(2)) {
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {}
             _ => {
-                eprintln!("FsWrite failed.");
-                return Ok(());
+                return Err(format!("FsWrite failed.").into());
             }
         }
 
@@ -599,8 +656,7 @@ mod commands {
             match conn.recv_response(std::time::Duration::from_secs(2)) {
                 Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {}
                 _ => {
-                    eprintln!("Chunk {} failed.", seq);
-                    return Ok(());
+                    return Err(format!("Chunk {} failed.", seq).into());
                 }
             }
             offset = end;
@@ -621,12 +677,10 @@ mod commands {
                 Ok(())
             }
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                eprintln!("Save error: {}", parse_err_msg(&pkt));
-                Ok(())
+                Err(format!("Save error: {}", parse_err_msg(&pkt)).into())
             }
             _ => {
-                eprintln!("Save failed.");
-                Ok(())
+                Err(format!("Save failed.").into())
             }
         }
     }
@@ -653,16 +707,13 @@ mod commands {
                 Ok(())
             }
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                eprintln!("Error: {}", parse_err_msg(&pkt));
-                Ok(())
+                Err(format!("Error: {}", parse_err_msg(&pkt)).into())
             }
             Ok(None) => {
-                eprintln!("No response (device may have rebooted).");
-                Ok(())
+                Err(format!("No response (device may have rebooted).").into())
             }
             _ => {
-                eprintln!("Exec failed.");
-                Ok(())
+                Err(format!("Exec failed.").into())
             }
         }
     }

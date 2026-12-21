@@ -92,6 +92,20 @@ pub fn esp_idf_uart_set_binary() {
 #[cfg(not(target_os = "espidf"))]
 pub fn esp_idf_uart_set_binary() {}
 
+/// Change UART0 baud rate (SetBaud protocol command).
+#[cfg(target_os = "espidf")]
+pub fn esp_idf_uart_set_baud(baud: u32) {
+    extern "C" {
+        fn uart_set_baudrate(port: i32, baud: u32) -> i32;
+    }
+    unsafe {
+        uart_set_baudrate(0, baud);
+    }
+}
+
+#[cfg(not(target_os = "espidf"))]
+pub fn esp_idf_uart_set_baud(_baud: u32) {}
+
 pub trait Platform {
     fn sd_read_sectors(&self, _start: u32, _buf: &mut [u8]) -> Result<(), PlatformError> {
         log::warn!("sd_read_sectors not supported on this device");

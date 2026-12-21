@@ -1247,6 +1247,14 @@ fn handle_packet_mode(platform: &dyn Platform, _first_byte: u8) {
                     let tx_slice = core::slice::from_raw_parts((*pkt_tx_ptr).as_ptr(), len);
                     platform.uart_write_bytes(tx_slice);
                 }
+                // SetBaud: switch only after the OK has left at the old
+                // rate (spec: OK + 100ms delay, then switch).
+                let pending = PENDING_BAUD;
+                if pending != 0 {
+                    PENDING_BAUD = 0;
+                    platform.sleep_ms(100);
+                    common::io::esp_idf_uart_set_baud(pending);
+                }
                 return;
             }
         }
@@ -1261,6 +1269,7 @@ fn dispatch_packet(platform: &dyn Platform, pkt: &crate::runtime::protocol::fram
 
     match pkt.cmd {
         Cmd::Ping => framing::ok(),
+        Cmd::SetBaud => handle_set_baud(platform, pkt),
         Cmd::FsList => handle_fs_list(platform, pkt),
         Cmd::FsStat => handle_fs_stat(platform, pkt),
         Cmd::FsRead => handle_fs_read(platform, pkt),
@@ -1284,11 +1293,48 @@ fn dispatch_packet(platform: &dyn Platform, pkt: &crate::runtime::protocol::fram
 static mut WRITE_PATH: [u8; 256] = [0u8; 256];
 static mut WRITE_PATH_LEN: usize = 0;
 static mut WRITE_CRC: u32 = 0;
+/// Running CRC-32/ISO-HDLC state over bytes actually received.
+/// Previously WRITE_CRC (supplied by the host at FsWrite) was compared
+/// against the same value resent at FsWriteDone: no integrity check.
+static mut WRITE_CRC_STATE: u32 = 0xFFFF_FFFF;
+
+fn crc32_update(mut state: u32, data: &[u8]) -> u32 {
+    for &b in data {
+        state ^= b as u32;
+        for _ in 0..8 {
+            state = if state & 1 != 0 {
+                (state >> 1) ^ 0xEDB8_8320
+            } else {
+                state >> 1
+            };
+        }
+    }
+    state
+}
 /// Accumulated file data — flushed to SD periodically to bound peak memory.
 static mut WRITE_BUF: Vec<u8> = Vec::new();
 /// Flush buffer to SD when it reaches this size (8 KiB — safe for the 32 KiB
 /// main task stack and ~116 KiB free heap in recovery mode).
 const FLUSH_THRESHOLD: usize = 8 * 1024;
+
+/// Baud rate to switch to after the current response is sent (0 = none).
+static mut PENDING_BAUD: u32 = 0;
+
+fn handle_set_baud(_platform: &dyn Platform, pkt: &crate::runtime::protocol::framing::Packet) -> crate::runtime::protocol::framing::Packet {
+    use crate::runtime::protocol::framing;
+    let data = pkt.payload();
+    if data.len() < 4 {
+        return framing::err(0x02, "bad packet");
+    }
+    let baud = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
+    // CH340/ESP32 UART0 sane range; reject nonsense instead of stranding
+    // the console at an unreachable rate.
+    if !(9600..=921_600).contains(&baud) {
+        return framing::err(0x02, "baud out of range");
+    }
+    unsafe { PENDING_BAUD = baud; }
+    framing::ok()
+}
 
 fn handle_version(_platform: &dyn Platform) -> crate::runtime::protocol::framing::Packet {
     use crate::runtime::protocol::framing;
@@ -1481,6 +1527,7 @@ fn handle_fs_write(platform: &dyn Platform, pkt: &crate::runtime::protocol::fram
         WRITE_PATH[..copy_len].copy_from_slice(&path_bytes[..copy_len]);
         WRITE_PATH_LEN = copy_len;
         WRITE_CRC = file_crc;
+        WRITE_CRC_STATE = 0xFFFF_FFFF;
         // Reset the accumulation buffer for a fresh upload
         WRITE_BUF.clear();
     }
@@ -1531,8 +1578,10 @@ fn handle_fs_write_chunk(platform: &dyn Platform, pkt: &crate::runtime::protocol
     let _seq = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
     let chunk = &data[4..];
 
-    // Append chunk to the in-memory buffer
+    // Append chunk to the in-memory buffer, updating the running CRC
+    // over bytes actually received.
     unsafe {
+        WRITE_CRC_STATE = crc32_update(WRITE_CRC_STATE, chunk);
         WRITE_BUF.extend_from_slice(chunk);
     }
 
@@ -1557,8 +1606,9 @@ fn handle_fs_write_done(_platform: &dyn Platform, pkt: &crate::runtime::protocol
 
     let expected_crc = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
     let stored_crc = unsafe { WRITE_CRC };
+    let computed_crc = unsafe { WRITE_CRC_STATE ^ 0xFFFF_FFFF };
 
-    if expected_crc != stored_crc {
+    if expected_crc != stored_crc || computed_crc != expected_crc {
         // Clean up buffer even on CRC mismatch
         unsafe { WRITE_BUF.clear(); }
         return framing::err(0x14, "CRC mismatch");
