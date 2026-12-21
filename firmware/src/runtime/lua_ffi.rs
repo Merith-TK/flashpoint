@@ -51,6 +51,7 @@ extern "C" {
     pub fn lua_pushnumber(L: *mut LuaState, n: f64);
     pub fn lua_pushinteger(L: *mut LuaState, n: i64);
     pub fn lua_pushstring(L: *mut LuaState, s: *const core::ffi::c_char) -> *const core::ffi::c_char;
+    pub fn lua_pushlstring(L: *mut LuaState, s: *const core::ffi::c_char, len: usize) -> *const core::ffi::c_char;
     pub fn lua_pushboolean(L: *mut LuaState, b: c_int);
     pub fn lua_pushcclosure(L: *mut LuaState, f: LuaCFunction, n: c_int);
     pub fn lua_pushlightuserdata(L: *mut LuaState, p: *mut c_void);

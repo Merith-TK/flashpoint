@@ -26,7 +26,10 @@ use lua_ffi::*;
 /// Push a Rust string as a Lua string onto the stack.
 unsafe fn push_str(L: *mut LuaState, s: &str) {
     unsafe {
-        lua_pushstring(L, s.as_ptr() as *const core::ffi::c_char);
+        // Rust &str is not NUL-terminated; lua_pushstring would read past
+        // the end into adjacent rodata (observed: fs.read returning
+        // size+6 bytes, error strings concatenating their neighbours).
+        lua_pushlstring(L, s.as_ptr() as *const core::ffi::c_char, s.len());
     }
 }
 
@@ -348,9 +351,10 @@ pub(crate) unsafe fn register_screen_table(L: *mut LuaState) {
 // ══════════════════════════════════════════════════════════════════════════════
 
 /// Push a named color constant as a Lua integer (RGB565).
-unsafe fn push_named_color(L: *mut LuaState, name: &str, rgb565: u16) {
+unsafe fn push_named_color(L: *mut LuaState, name: &'static [u8], rgb565: u16) {
     unsafe {
         lua_pushinteger(L, rgb565 as i64);
+        // name must be NUL-terminated: lua_setfield takes a C string.
         lua_setfield(L, -2, name.as_ptr() as *const core::ffi::c_char);
     }
 }
@@ -367,6 +371,16 @@ pub extern "C" fn fp_color_rgb(L: *mut LuaState) -> c_int {
 
 pub extern "C" fn fp_color_hex(L: *mut LuaState) -> c_int {
     unsafe {
+        if lua_type(L, 1) == LUA_TNUMBER {
+            let v = lua_tointegerx(L, 1, ptr::null_mut()) as u32;
+            let c = rgb_to_565(
+                ((v >> 16) & 0xFF) as u8,
+                ((v >> 8) & 0xFF) as u8,
+                (v & 0xFF) as u8,
+            );
+            lua_pushinteger(L, c as i64);
+            return 1;
+        }
         let s = match lua_arg_str(L, 1) {
             Some(s) => s,
             None => return lua_push_err(L, "color.hex: expected string or number"),
@@ -426,15 +440,15 @@ pub(crate) unsafe fn register_color_table(L: *mut LuaState) {
         lua_setfield(L, -2, b"b\0".as_ptr() as *const core::ffi::c_char);
 
         // Named constants (RGB565)
-        push_named_color(L, "BLACK", 0x0000);
-        push_named_color(L, "WHITE", 0xFFFF);
-        push_named_color(L, "RED", 0xF800);
-        push_named_color(L, "GREEN", 0x07E0);
-        push_named_color(L, "BLUE", 0x001F);
-        push_named_color(L, "YELLOW", 0xFFE0);
-        push_named_color(L, "CYAN", 0x07FF);
-        push_named_color(L, "MAGENTA", 0xF81F);
-        push_named_color(L, "ORANGE", 0xFD20);
+        push_named_color(L, b"BLACK\0", 0x0000);
+        push_named_color(L, b"WHITE\0", 0xFFFF);
+        push_named_color(L, b"RED\0", 0xF800);
+        push_named_color(L, b"GREEN\0", 0x07E0);
+        push_named_color(L, b"BLUE\0", 0x001F);
+        push_named_color(L, b"YELLOW\0", 0xFFE0);
+        push_named_color(L, b"CYAN\0", 0x07FF);
+        push_named_color(L, b"MAGENTA\0", 0xF81F);
+        push_named_color(L, b"ORANGE\0", 0xFD20);
 
         lua_setglobal(L, b"color\0".as_ptr() as *const core::ffi::c_char);
     }
@@ -486,9 +500,10 @@ pub extern "C" fn fp_fs_read(L: *mut LuaState) -> c_int {
         }
         buf.truncate(pos);
 
-        lua_pushstring(
+        lua_pushlstring(
             L,
             buf.as_ptr() as *const core::ffi::c_char,
+            buf.len(),
         );
         1
     }

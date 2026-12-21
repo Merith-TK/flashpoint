@@ -94,8 +94,8 @@ end
 
 local function test_fs()
   local dir     = "/TEST"
-  local file    = "/TEST/selftest_tmp.txt"
-  local subdir  = "/TEST/selftest_dir"
+  local file    = "/TEST/SELFTEST.TXT" -- 8.3 only: embedded-sdmmc has no LFN
+  local subdir  = "/TEST/SELFDIR"
   local marker  = tostring(math.random(100000, 999999))
   local content = "flashpoint-selftest-" .. marker
 
@@ -135,8 +135,8 @@ local function test_fs()
   local found_file, found_dir = false, false
   if list then
     for _, e in ipairs(list) do
-      if e.name == "selftest_tmp.txt" and e.is_dir == false then found_file = true end
-      if e.name == "selftest_dir" and e.is_dir == true then found_dir = true end
+      if e.name == "SELFTEST.TXT" and e.is_dir == false then found_file = true end
+      if e.name == "SELFDIR" and e.is_dir == true then found_dir = true end
     end
   end
   record("fs.list finds file", found_file and "PASS" or "FAIL")

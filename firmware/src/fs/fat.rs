@@ -420,37 +420,83 @@ impl<'a> FileSystem for Fat32Fs<'a> {
     }
 
     fn fs_info(&mut self) -> Option<FsInfo> {
-        // Read FAT32 FSInfo sector (LBA 1) to get free cluster count.
-        // FSInfo layout: bytes 488..492 = free_cluster_count (u32 LE),
-        //                bytes 492..496 = next_free_cluster (u32 LE).
-        let mut sector = [embedded_sdmmc::Block::new()];
-        self.mgr.device().read(&mut sector, embedded_sdmmc::BlockIdx(1), "fs_info read FSInfo sector").ok()?;
-        let free_clusters = u32::from_le_bytes([
-            sector[0].contents[488],
-            sector[0].contents[489],
-            sector[0].contents[490],
-            sector[0].contents[491],
-        ]);
+        // Locate the FAT boot sector. Cards are usually MBR-partitioned, so
+        // LBA 0 is the MBR and the BPB lives at the partition start; a
+        // superfloppy card has the BPB at LBA 0 directly. The previous
+        // version always read LBA 0/1 and used wrong BPB offsets
+        // (reserved_sectors from bytes 22..24, total_sectors from 22..26,
+        // fat_size from 36..40), which computed total_bytes = 0.
+        let mut sector0 = [embedded_sdmmc::Block::new()];
+        self.mgr.device().read(&mut sector0, embedded_sdmmc::BlockIdx(0), "fs_info read sector 0").ok()?;
+        let s0 = &sector0[0].contents;
+        let is_mbr = s0[510] == 0x55 && s0[511] == 0xAA
+            && !(s0[82] == b'F' && s0[83] == b'A' && s0[84] == b'T');
+        let part_lba: u32 = if is_mbr {
+            // First partition entry at 446: type at +4, LBA start at +8.
+            let mut lba = 0u32;
+            for i in 0..4 {
+                let e = 446 + i * 16;
+                if s0[e + 4] != 0 {
+                    lba = u32::from_le_bytes([s0[e + 8], s0[e + 9], s0[e + 10], s0[e + 11]]);
+                    break;
+                }
+            }
+            lba
+        } else {
+            0
+        };
 
-        // Read boot sector (LBA 0) to get cluster size.
-        // BPB bytes 13 (sectors_per_cluster), 22..24 (reserved_sectors LE),
-        // 36..40 (total_sectors_32 LE), 44..48 (fat_size_32 LE), 80..84 (vol_id).
-        let mut bpb = [embedded_sdmmc::Block::new()];
-        self.mgr.device().read(&mut bpb, embedded_sdmmc::BlockIdx(0), "fs_info read BPB").ok()?;
-        let bpb = &bpb[0].contents;
+        // BPB (FAT32): bytes/sector 11..13, sectors/cluster 13,
+        // reserved sectors 14..16, num FATs 16, total sectors 16-bit
+        // 19..21, FAT size 16-bit 22..24, total sectors 32-bit 32..36,
+        // FAT size 32-bit 36..40.
+        let mut bpb_block = [embedded_sdmmc::Block::new()];
+        self.mgr.device().read(&mut bpb_block, embedded_sdmmc::BlockIdx(part_lba), "fs_info read BPB").ok()?;
+        let bpb = &bpb_block[0].contents;
+        let bytes_per_sector = u16::from_le_bytes([bpb[11], bpb[12]]) as u32;
         let sectors_per_cluster = bpb[13] as u32;
-        let total_sectors = u32::from_le_bytes([bpb[22], bpb[23], bpb[24], bpb[25]]);
-        let reserved_sectors = u16::from_le_bytes([bpb[22], bpb[23]]) as u32;
-        let fat_size = u32::from_le_bytes([bpb[36], bpb[37], bpb[38], bpb[39]]);
+        if bytes_per_sector == 0 || sectors_per_cluster == 0 {
+            return None;
+        }
+        let reserved_sectors = u16::from_le_bytes([bpb[14], bpb[15]]) as u32;
         let num_fats = bpb[16] as u32;
+        let total16 = u16::from_le_bytes([bpb[19], bpb[20]]) as u32;
+        let fat16 = u16::from_le_bytes([bpb[22], bpb[23]]) as u32;
+        let total32 = u32::from_le_bytes([bpb[32], bpb[33], bpb[34], bpb[35]]);
+        let fat32 = u32::from_le_bytes([bpb[36], bpb[37], bpb[38], bpb[39]]);
+        let total_sectors = if total32 != 0 { total32 } else { total16 };
+        let fat_size = if fat32 != 0 { fat32 } else { fat16 };
 
-        // Total clusters ≈ (total_sectors - reserved_sectors - (num_fats * fat_size)) / sectors_per_cluster
-        let data_sectors = total_sectors.saturating_sub(reserved_sectors).saturating_sub(num_fats.saturating_mul(fat_size));
-        let total_clusters = data_sectors / sectors_per_cluster.max(1);
-        let bytes_per_cluster = sectors_per_cluster * 512;
-
+        let data_sectors = total_sectors
+            .saturating_sub(reserved_sectors)
+            .saturating_sub(num_fats.saturating_mul(fat_size));
+        let total_clusters = data_sectors / sectors_per_cluster;
+        let bytes_per_cluster = sectors_per_cluster * bytes_per_sector;
         let total_bytes = (total_clusters as u64) * (bytes_per_cluster as u64);
-        let free_bytes = (free_clusters as u64) * (bytes_per_cluster as u64);
+
+        // FSInfo sector is BPB sector + 1 on FAT32; bytes 488..492 hold
+        // the free cluster count (0xFFFFFFFF = unknown).
+        let mut fsinfo = [embedded_sdmmc::Block::new()];
+        let free_bytes = match self.mgr.device().read(
+            &mut fsinfo,
+            embedded_sdmmc::BlockIdx(part_lba + 1),
+            "fs_info read FSInfo sector",
+        ) {
+            Ok(()) => {
+                let free_clusters = u32::from_le_bytes([
+                    fsinfo[0].contents[488],
+                    fsinfo[0].contents[489],
+                    fsinfo[0].contents[490],
+                    fsinfo[0].contents[491],
+                ]);
+                if free_clusters == 0xFFFF_FFFF {
+                    0
+                } else {
+                    (free_clusters as u64) * (bytes_per_cluster as u64)
+                }
+            }
+            Err(_) => 0,
+        };
 
         Some(FsInfo {
             fs_type: "FAT32",

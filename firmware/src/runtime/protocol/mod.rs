@@ -1767,8 +1767,14 @@ fn handle_fs_lua_exec(platform: &dyn Platform, pkt: &crate::runtime::protocol::f
             return framing::err(0x21, &msg);
         }
 
-        // Get result as string
-        let result = pop_lua_string(l);
+        // Get result as string (script may return nothing: empty stack.
+        // Popping unconditionally panicked the device with
+        // "unprotected error in call to Lua API".)
+        let result = if crate::runtime::lua_ffi::lua_gettop(l) > 0 {
+            pop_lua_string(l)
+        } else {
+            String::new()
+        };
         crate::runtime::lua_ffi::lua_close(l);
 
         framing::data(result.as_bytes())
@@ -1779,6 +1785,9 @@ fn handle_fs_lua_exec(platform: &dyn Platform, pkt: &crate::runtime::protocol::f
 
 unsafe fn pop_lua_string(l: *mut crate::runtime::lua_ffi::LuaState) -> String {
     unsafe {
+        if crate::runtime::lua_ffi::lua_gettop(l) <= 0 {
+            return String::new();
+        }
         let mut len: usize = 0;
         let ptr = crate::runtime::lua_ffi::lua_tolstring(l, -1, &mut len);
         crate::runtime::lua_ffi::lua_settop(l, -2);
