@@ -60,6 +60,12 @@ impl SerialConnection {
         }
     }
 
+    /// Change the local baud rate (device side via SetBaud command).
+    pub fn set_baud_rate(&mut self, baud: u32) -> Result<(), Box<dyn std::error::Error>> {
+        self.port.set_baud_rate(baud)?;
+        Ok(())
+    }
+
     /// Send a raw packet.
     pub fn send_packet(&mut self, pkt: &Packet) -> Result<(), Box<dyn std::error::Error>> {
         let encoded = pkt.encode();

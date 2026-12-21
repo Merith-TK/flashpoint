@@ -82,7 +82,7 @@ pub fn esp_idf_uart_set_binary() {
         fn uart_vfs_dev_port_set_rx_line_endings(port: i32, mode: i32);
     }
     const UART_NUM_0: i32 = 0;
-    const ESP_LINE_ENDINGS_LF: i32 = 0;
+    const ESP_LINE_ENDINGS_LF: i32 = 2; // esp_vfs_common.h: CRLF=0, CR=1, LF=2
     unsafe {
         uart_vfs_dev_port_set_tx_line_endings(UART_NUM_0, ESP_LINE_ENDINGS_LF);
         uart_vfs_dev_port_set_rx_line_endings(UART_NUM_0, ESP_LINE_ENDINGS_LF);
@@ -91,6 +91,20 @@ pub fn esp_idf_uart_set_binary() {
 
 #[cfg(not(target_os = "espidf"))]
 pub fn esp_idf_uart_set_binary() {}
+
+/// Change UART0 baud rate (SetBaud protocol command).
+#[cfg(target_os = "espidf")]
+pub fn esp_idf_uart_set_baud(baud: u32) {
+    extern "C" {
+        fn uart_set_baudrate(port: i32, baud: u32) -> i32;
+    }
+    unsafe {
+        uart_set_baudrate(0, baud);
+    }
+}
+
+#[cfg(not(target_os = "espidf"))]
+pub fn esp_idf_uart_set_baud(_baud: u32) {}
 
 pub trait Platform {
     fn sd_read_sectors(&self, _start: u32, _buf: &mut [u8]) -> Result<(), PlatformError> {

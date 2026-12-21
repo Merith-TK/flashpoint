@@ -27,6 +27,12 @@ struct Cli {
     #[arg(long, global = true)]
     baud: Option<u32>,
 
+    /// Do not auto-negotiate a faster baud rate for push/pull
+    /// (needed when the serial path cannot change rate, e.g. a
+    /// TCP serial bridge fixed at 115200)
+    #[arg(long, global = true)]
+    no_negotiate: bool,
+
     #[command(subcommand)]
     command: Command,
 }
@@ -113,8 +119,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Command::Console => commands::console(&port_name, baud),
         Command::Reboot { recovery } => commands::reboot(&port_name, baud, recovery),
         Command::List { path } => commands::list(&port_name, baud, path),
-        Command::Push { local, device } => commands::push(&port_name, baud, &local, device.as_deref()),
-        Command::Pull { device, local } => commands::pull(&port_name, baud, &device, local.as_deref()),
+        Command::Push { local, device } => commands::push(&port_name, baud, &local, device.as_deref(), cli.no_negotiate),
+        Command::Pull { device, local } => commands::pull(&port_name, baud, &device, local.as_deref(), cli.no_negotiate),
         Command::Mv { src, dst } => commands::mv(&port_name, baud, &src, &dst),
         Command::Cp { src, dst } => commands::cp(&port_name, baud, &src, &dst),
         Command::Edit { file } => commands::edit(&port_name, baud, &file),
@@ -138,6 +144,68 @@ mod commands {
         // Handshake with Ping
         conn.handshake()?;
         Ok(conn)
+    }
+
+    /// Auto-negotiate a faster baud rate for bulk transfer.
+    ///
+    /// Tries 921600, 460800, 230400 in order: sends SetBaud at the
+    /// current rate, waits for OK, switches locally, and verifies with
+    /// Ping at the new rate. On failure it falls back to the previous
+    /// rate (verifying the device is still there) and tries the next
+    /// candidate. Returns the negotiated rate, or `current` if no
+    /// candidate worked. Only called when the user did not pin --baud.
+    fn negotiate_baud(conn: &mut SerialConnection, current: u32) -> u32 {
+        if current != 115200 {
+            return current;
+        }
+        for candidate in [921_600u32, 460_800, 230_400] {
+            if conn
+                .send_command(protocol::Cmd::SetBaud, &candidate.to_le_bytes())
+                .is_err()
+            {
+                break;
+            }
+            match conn.recv_response(std::time::Duration::from_secs(2)) {
+                Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {}
+                _ => break, // device does not support SetBaud; stay put
+            }
+            // Device switches 100ms after OK.
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            if conn.set_baud_rate(candidate).is_err() {
+                let _ = conn.set_baud_rate(current);
+                break;
+            }
+            if conn.handshake().is_ok() {
+                eprintln!("Negotiated baud: {}", candidate);
+                return candidate;
+            }
+            // Candidate failed: device may or may not have switched.
+            // Try to get back to the known rate before giving up.
+            let _ = conn.set_baud_rate(current);
+            if conn.handshake().is_ok() {
+                continue;
+            }
+            // Device is presumably at the candidate rate but not
+            // answering Ping; restore it blindly.
+            let _ = conn.set_baud_rate(candidate);
+            let _ = conn.send_command(protocol::Cmd::SetBaud, &current.to_le_bytes());
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let _ = conn.set_baud_rate(current);
+            break;
+        }
+        current
+    }
+
+    /// Return the device to 115200 after a negotiated transfer so the
+    /// next console/CLI session finds it at the default rate.
+    fn restore_baud(conn: &mut SerialConnection, negotiated: u32) {
+        if negotiated == 115200 {
+            return;
+        }
+        let _ = conn.send_command(protocol::Cmd::SetBaud, &115200u32.to_le_bytes());
+        let _ = conn.recv_response(std::time::Duration::from_secs(2));
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let _ = conn.set_baud_rate(115200);
     }
 
     pub fn console(port: &str, baud: u32) -> Result<(), Box<dyn std::error::Error>> {
@@ -281,13 +349,21 @@ mod commands {
         Ok(())
     }
 
-    pub fn push(port: &str, baud: u32, local: &PathBuf, device: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn push(port: &str, baud: u32, local: &PathBuf, device: Option<&str>, no_negotiate: bool) -> Result<(), Box<dyn std::error::Error>> {
         let data = std::fs::read(local)?;
         let device_path = device.unwrap_or_else(|| local.file_name().unwrap().to_str().unwrap());
 
         println!("Uploading {} ({} bytes) to {}...", local.display(), data.len(), device_path);
 
         let mut conn = connect_protocol(port, baud)?;
+        let negotiated = if no_negotiate { baud } else { negotiate_baud(&mut conn, baud) };
+        let result = push_inner(&mut conn, &data, device_path);
+        restore_baud(&mut conn, negotiated);
+        result
+    }
+
+    fn push_inner(conn: &mut SerialConnection, data: &[u8], device_path: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let data: Vec<u8> = data.to_vec();
 
         // Build FS_WRITE payload: path_len(u16) + path + size(u64) + crc(u32)
         let path_bytes = device_path.as_bytes();
@@ -321,7 +397,8 @@ mod commands {
             chunk_payload.extend_from_slice(chunk);
 
             conn.send_command(protocol::Cmd::FsWriteChunk, &chunk_payload)?;
-            match conn.recv_response(std::time::Duration::from_secs(2)) {
+            // SD flush at 8KiB threshold can take seconds on slow cards
+            match conn.recv_response(std::time::Duration::from_secs(15)) {
                 Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {}
                 Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
                     return Err(format!("\nChunk {} error: {}", seq, parse_err_msg(&pkt)).into());
@@ -342,7 +419,7 @@ mod commands {
 
         // FS_WRITE_DONE
         conn.send_command(protocol::Cmd::FsWriteDone, &file_crc.to_le_bytes())?;
-        match conn.recv_response(std::time::Duration::from_secs(2)) {
+        match conn.recv_response(std::time::Duration::from_secs(15)) {
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {
                 println!("Upload complete.");
             }
@@ -357,14 +434,20 @@ mod commands {
         Ok(())
     }
 
-    pub fn pull(port: &str, baud: u32, device: &str, local: Option<&std::path::Path>) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn pull(port: &str, baud: u32, device: &str, local: Option<&std::path::Path>, no_negotiate: bool) -> Result<(), Box<dyn std::error::Error>> {
         let local_path = match local {
             Some(p) => p.to_path_buf(),
             None => PathBuf::from(std::path::Path::new(device).file_name().unwrap_or_default()),
         };
 
         let mut conn = connect_protocol(port, baud)?;
+        let negotiated = if no_negotiate { baud } else { negotiate_baud(&mut conn, baud) };
+        let result = pull_inner(&mut conn, device, &local_path);
+        restore_baud(&mut conn, negotiated);
+        result
+    }
 
+    fn pull_inner(conn: &mut SerialConnection, device: &str, local_path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
         // Get file size first via FS_STAT
         let path_bytes = device.as_bytes();
         let mut stat_payload = Vec::with_capacity(2 + path_bytes.len());
