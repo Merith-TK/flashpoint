@@ -172,8 +172,7 @@ mod commands {
                     }
                     // Not 'q' after Ctrl+Q — send the Ctrl+Q and this byte
                     if let Err(e) = conn.write_all(&[0x11, byte]) {
-                        eprintln!("\nWrite error: {}", e);
-                        return Ok(());
+                        return Err(format!("\nWrite error: {}", e).into());
                     }
                     ctrl_q_pending = false;
                 } else if byte == 0x11 {
@@ -181,8 +180,7 @@ mod commands {
                     ctrl_q_pending = true;
                 } else {
                     if let Err(e) = conn.write_all(&[byte]) {
-                        eprintln!("\nWrite error: {}", e);
-                        return Ok(());
+                        return Err(format!("\nWrite error: {}", e).into());
                     }
                 }
             }
@@ -273,10 +271,10 @@ mod commands {
                 }
             }
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                eprintln!("Error: {}", parse_err_msg(&pkt));
+                return Err(format!("Error: {}", parse_err_msg(&pkt)).into());
             }
             _ => {
-                eprintln!("No response from device.");
+                return Err("No response from device.".into());
             }
         }
 
@@ -304,16 +302,13 @@ mod commands {
         match conn.recv_response(std::time::Duration::from_secs(2)) {
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {}
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                eprintln!("FsWrite error: {}", parse_err_msg(&pkt));
-                return Ok(());
+                return Err(format!("FsWrite error: {}", parse_err_msg(&pkt)).into());
             }
             Ok(None) => {
-                eprintln!("No response to FS_WRITE (device may have rebooted).");
-                return Ok(());
+                return Err(format!("No response to FS_WRITE (device may have rebooted).").into());
             }
             _ => {
-                eprintln!("No response to FS_WRITE.");
-                return Ok(());
+                return Err(format!("No response to FS_WRITE.").into());
             }
         }
 
@@ -329,16 +324,13 @@ mod commands {
             match conn.recv_response(std::time::Duration::from_secs(2)) {
                 Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {}
                 Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                    eprintln!("\nChunk {} error: {}", seq, parse_err_msg(&pkt));
-                    return Ok(());
+                    return Err(format!("\nChunk {} error: {}", seq, parse_err_msg(&pkt)).into());
                 }
                 Ok(None) => {
-                    eprintln!("\nChunk {} timed out (device may have rebooted).", seq);
-                    return Ok(());
+                    return Err(format!("\nChunk {} timed out (device may have rebooted).", seq).into());
                 }
                 _ => {
-                    eprintln!("\nChunk {} failed.", seq);
-                    return Ok(());
+                    return Err(format!("\nChunk {} failed.", seq).into());
                 }
             }
 
@@ -355,10 +347,10 @@ mod commands {
                 println!("Upload complete.");
             }
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                eprintln!("Verify error: {}", parse_err_msg(&pkt));
+                return Err(format!("Verify error: {}", parse_err_msg(&pkt)).into());
             }
             _ => {
-                eprintln!("No final ACK.");
+                return Err("No final ACK.".into());
             }
         }
 
@@ -385,12 +377,10 @@ mod commands {
                 u64::from_le_bytes(pkt.payload()[..8].try_into().unwrap())
             }
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                eprintln!("Error: {}", parse_err_msg(&pkt));
-                return Ok(());
+                return Err(format!("Error: {}", parse_err_msg(&pkt)).into());
             }
             _ => {
-                eprintln!("Could not stat file.");
-                return Ok(());
+                return Err(format!("Could not stat file.").into());
             }
         };
 
@@ -415,12 +405,10 @@ mod commands {
                     offset += pkt.payload().len() as u64;
                 }
                 Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                    eprintln!("Read error: {}", parse_err_msg(&pkt));
-                    return Ok(());
+                    return Err(format!("Read error: {}", parse_err_msg(&pkt)).into());
                 }
                 _ => {
-                    eprintln!("Read failed at offset {}.", offset);
-                    return Ok(());
+                    return Err(format!("Read failed at offset {}.", offset).into());
                 }
             }
 
@@ -452,16 +440,13 @@ mod commands {
                 Ok(())
             }
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                eprintln!("Rename error: {}", parse_err_msg(&pkt));
-                Ok(())
+                Err(format!("Rename error: {}", parse_err_msg(&pkt)).into())
             }
             Ok(None) => {
-                eprintln!("No response (device may have rebooted).");
-                Ok(())
+                Err(format!("No response (device may have rebooted).").into())
             }
             _ => {
-                eprintln!("Rename failed.");
-                Ok(())
+                Err(format!("Rename failed.").into())
             }
         }
     }
@@ -482,16 +467,13 @@ mod commands {
                 Ok(())
             }
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                eprintln!("Copy error: {}", parse_err_msg(&pkt));
-                Ok(())
+                Err(format!("Copy error: {}", parse_err_msg(&pkt)).into())
             }
             Ok(None) => {
-                eprintln!("No response (device may have rebooted).");
-                Ok(())
+                Err(format!("No response (device may have rebooted).").into())
             }
             _ => {
-                eprintln!("Copy failed.");
-                Ok(())
+                Err(format!("Copy failed.").into())
             }
         }
     }
@@ -580,8 +562,7 @@ mod commands {
         match conn.recv_response(std::time::Duration::from_secs(2)) {
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {}
             _ => {
-                eprintln!("FsWrite failed.");
-                return Ok(());
+                return Err(format!("FsWrite failed.").into());
             }
         }
 
@@ -599,8 +580,7 @@ mod commands {
             match conn.recv_response(std::time::Duration::from_secs(2)) {
                 Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {}
                 _ => {
-                    eprintln!("Chunk {} failed.", seq);
-                    return Ok(());
+                    return Err(format!("Chunk {} failed.", seq).into());
                 }
             }
             offset = end;
@@ -621,12 +601,10 @@ mod commands {
                 Ok(())
             }
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                eprintln!("Save error: {}", parse_err_msg(&pkt));
-                Ok(())
+                Err(format!("Save error: {}", parse_err_msg(&pkt)).into())
             }
             _ => {
-                eprintln!("Save failed.");
-                Ok(())
+                Err(format!("Save failed.").into())
             }
         }
     }
@@ -653,16 +631,13 @@ mod commands {
                 Ok(())
             }
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
-                eprintln!("Error: {}", parse_err_msg(&pkt));
-                Ok(())
+                Err(format!("Error: {}", parse_err_msg(&pkt)).into())
             }
             Ok(None) => {
-                eprintln!("No response (device may have rebooted).");
-                Ok(())
+                Err(format!("No response (device may have rebooted).").into())
             }
             _ => {
-                eprintln!("Exec failed.");
-                Ok(())
+                Err(format!("Exec failed.").into())
             }
         }
     }
