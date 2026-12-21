@@ -27,6 +27,12 @@ struct Cli {
     #[arg(long, global = true)]
     baud: Option<u32>,
 
+    /// Do not auto-negotiate a faster baud rate for push/pull
+    /// (needed when the serial path cannot change rate, e.g. a
+    /// TCP serial bridge fixed at 115200)
+    #[arg(long, global = true)]
+    no_negotiate: bool,
+
     #[command(subcommand)]
     command: Command,
 }
@@ -113,8 +119,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Command::Console => commands::console(&port_name, baud),
         Command::Reboot { recovery } => commands::reboot(&port_name, baud, recovery),
         Command::List { path } => commands::list(&port_name, baud, path),
-        Command::Push { local, device } => commands::push(&port_name, baud, &local, device.as_deref()),
-        Command::Pull { device, local } => commands::pull(&port_name, baud, &device, local.as_deref()),
+        Command::Push { local, device } => commands::push(&port_name, baud, &local, device.as_deref(), cli.no_negotiate),
+        Command::Pull { device, local } => commands::pull(&port_name, baud, &device, local.as_deref(), cli.no_negotiate),
         Command::Mv { src, dst } => commands::mv(&port_name, baud, &src, &dst),
         Command::Cp { src, dst } => commands::cp(&port_name, baud, &src, &dst),
         Command::Edit { file } => commands::edit(&port_name, baud, &file),
@@ -343,14 +349,14 @@ mod commands {
         Ok(())
     }
 
-    pub fn push(port: &str, baud: u32, local: &PathBuf, device: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn push(port: &str, baud: u32, local: &PathBuf, device: Option<&str>, no_negotiate: bool) -> Result<(), Box<dyn std::error::Error>> {
         let data = std::fs::read(local)?;
         let device_path = device.unwrap_or_else(|| local.file_name().unwrap().to_str().unwrap());
 
         println!("Uploading {} ({} bytes) to {}...", local.display(), data.len(), device_path);
 
         let mut conn = connect_protocol(port, baud)?;
-        let negotiated = negotiate_baud(&mut conn, baud);
+        let negotiated = if no_negotiate { baud } else { negotiate_baud(&mut conn, baud) };
         let result = push_inner(&mut conn, &data, device_path);
         restore_baud(&mut conn, negotiated);
         result
@@ -391,7 +397,8 @@ mod commands {
             chunk_payload.extend_from_slice(chunk);
 
             conn.send_command(protocol::Cmd::FsWriteChunk, &chunk_payload)?;
-            match conn.recv_response(std::time::Duration::from_secs(2)) {
+            // SD flush at 8KiB threshold can take seconds on slow cards
+            match conn.recv_response(std::time::Duration::from_secs(15)) {
                 Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {}
                 Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Err => {
                     return Err(format!("\nChunk {} error: {}", seq, parse_err_msg(&pkt)).into());
@@ -412,7 +419,7 @@ mod commands {
 
         // FS_WRITE_DONE
         conn.send_command(protocol::Cmd::FsWriteDone, &file_crc.to_le_bytes())?;
-        match conn.recv_response(std::time::Duration::from_secs(2)) {
+        match conn.recv_response(std::time::Duration::from_secs(15)) {
             Ok(Some(pkt)) if pkt.cmd == protocol::Cmd::Ok => {
                 println!("Upload complete.");
             }
@@ -427,14 +434,14 @@ mod commands {
         Ok(())
     }
 
-    pub fn pull(port: &str, baud: u32, device: &str, local: Option<&std::path::Path>) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn pull(port: &str, baud: u32, device: &str, local: Option<&std::path::Path>, no_negotiate: bool) -> Result<(), Box<dyn std::error::Error>> {
         let local_path = match local {
             Some(p) => p.to_path_buf(),
             None => PathBuf::from(std::path::Path::new(device).file_name().unwrap_or_default()),
         };
 
         let mut conn = connect_protocol(port, baud)?;
-        let negotiated = negotiate_baud(&mut conn, baud);
+        let negotiated = if no_negotiate { baud } else { negotiate_baud(&mut conn, baud) };
         let result = pull_inner(&mut conn, device, &local_path);
         restore_baud(&mut conn, negotiated);
         result

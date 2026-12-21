@@ -212,7 +212,7 @@ impl CydPlatform {
         let sd_device = SpiDeviceDriver::new(
             sd_driver,
             None::<AnyOutputPin>, // CS managed by SdCard separately
-            &SpiConfig::new().baudrate(400u32.kHz().into()), // start slow for card init
+            &SpiConfig::new().baudrate(10u32.MHz().into()), // SD data rate; 400kHz made 8KiB flush exceed CLI chunk timeout
         )
         .expect("SD SPI device init failed");
         let sd_device: SdSpiDevice = unsafe { core::mem::transmute(sd_device) };

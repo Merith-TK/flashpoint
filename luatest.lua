@@ -127,8 +127,12 @@ local function test_fs()
   local data2 = fs.read(file)
   record("fs.append verify", data2 == (content .. appended) and "PASS" or "FAIL")
 
-  local ok3, derr = fs.mkdir(subdir)
-  record("fs.mkdir(subdir)", ok3 and "PASS" or "FAIL", derr)
+  if fs.is_dir(subdir) then
+    record("fs.mkdir(subdir)", "SKIP", "already exists")
+  else
+    local ok3, derr = fs.mkdir(subdir)
+    record("fs.mkdir(subdir)", ok3 and "PASS" or "FAIL", derr)
+  end
   record("fs.is_dir(subdir)", fs.is_dir(subdir) == true and "PASS" or "FAIL")
 
   local list = fs.list(dir)

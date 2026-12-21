@@ -571,6 +571,12 @@ fn cmd_build_flash(
         // not shipped with the esp toolchain; it is compiled from source.
         "-Zbuild-std=std,panic_abort",
     ])
+    // Virtual workspace: esp-idf-sys cannot identify the root crate from
+    // cargo metadata, so package.metadata.esp-idf-sys (sdkconfig.defaults
+    // path) was silently ignored and firmware built with IDF defaults
+    // (3584-byte main stack, SMP, watchdogs, INFO logs) and boot-looped.
+    .env("ESP_IDF_SYS_ROOT_CRATE", "firmware")
+    .env("ESP_IDF_SDKCONFIG_DEFAULTS", workspace_root().join("firmware/sdkconfig.defaults"))
     .current_dir(workspace_root().join("firmware"));
 
     if embed_boot {
@@ -653,6 +659,8 @@ fn cmd_emu_build(output: &Path) -> Result<(), String> {
             "-Zbuild-std=std,panic_abort",
         ])
         .current_dir(workspace_root().join("firmware"))
+        .env("ESP_IDF_SYS_ROOT_CRATE", "firmware")
+        .env("ESP_IDF_SDKCONFIG_DEFAULTS", workspace_root().join("firmware/sdkconfig.defaults"))
         .env("FLASHPOINT_ROM_PATH", rom.to_str().unwrap()))?;
 
     let bin = workspace_root().join("target/xtensa-esp32-espidf/release/firmware");

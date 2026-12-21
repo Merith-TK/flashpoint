@@ -82,7 +82,7 @@ pub fn esp_idf_uart_set_binary() {
         fn uart_vfs_dev_port_set_rx_line_endings(port: i32, mode: i32);
     }
     const UART_NUM_0: i32 = 0;
-    const ESP_LINE_ENDINGS_LF: i32 = 0;
+    const ESP_LINE_ENDINGS_LF: i32 = 2; // esp_vfs_common.h: CRLF=0, CR=1, LF=2
     unsafe {
         uart_vfs_dev_port_set_tx_line_endings(UART_NUM_0, ESP_LINE_ENDINGS_LF);
         uart_vfs_dev_port_set_rx_line_endings(UART_NUM_0, ESP_LINE_ENDINGS_LF);
