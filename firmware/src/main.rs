@@ -23,6 +23,7 @@ pub mod runtime;
 fn main() {
     use esp_idf_svc::log::EspLogger;
     EspLogger::initialize_default();
+    common::io::esp_idf_uart_set_binary();
     log::info!("================================");
     log::info!("  FLASHPOINT  v0.1.0  [CYD]");
     log::info!("================================");
@@ -33,6 +34,7 @@ fn main() {
 fn main() {
     use esp_idf_svc::log::EspLogger;
     EspLogger::initialize_default();
+    common::io::esp_idf_uart_set_binary();
     log::info!("================================");
     log::info!("  FLASHPOINT  v0.1.0  [QEMU]");
     log::info!("================================");

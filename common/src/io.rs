@@ -66,6 +66,32 @@ pub fn esp_idf_uart_write(data: &[u8]) {
 #[cfg(not(target_os = "espidf"))]
 pub fn esp_idf_uart_write(_data: &[u8]) {}
 
+/// Put UART0 VFS into binary-safe mode.
+///
+/// ESP-IDF's UART VFS defaults to CRLF TX line endings: every 0x0A byte
+/// written to stdout is expanded to 0x0D 0x0A on the wire. That corrupts
+/// the binary packet protocol whenever a payload contains a newline
+/// (observed: FsRead of a 28-byte file arrived as 29 payload bytes with
+/// a 28-byte length header, so the CLI discarded it on CRC/length).
+/// RX translation similarly rewrites incoming CR bytes. Set both
+/// directions to LF (no translation) before the protocol handler runs.
+#[cfg(target_os = "espidf")]
+pub fn esp_idf_uart_set_binary() {
+    extern "C" {
+        fn uart_vfs_dev_port_set_tx_line_endings(port: i32, mode: i32);
+        fn uart_vfs_dev_port_set_rx_line_endings(port: i32, mode: i32);
+    }
+    const UART_NUM_0: i32 = 0;
+    const ESP_LINE_ENDINGS_LF: i32 = 0;
+    unsafe {
+        uart_vfs_dev_port_set_tx_line_endings(UART_NUM_0, ESP_LINE_ENDINGS_LF);
+        uart_vfs_dev_port_set_rx_line_endings(UART_NUM_0, ESP_LINE_ENDINGS_LF);
+    }
+}
+
+#[cfg(not(target_os = "espidf"))]
+pub fn esp_idf_uart_set_binary() {}
+
 pub trait Platform {
     fn sd_read_sectors(&self, _start: u32, _buf: &mut [u8]) -> Result<(), PlatformError> {
         log::warn!("sd_read_sectors not supported on this device");
