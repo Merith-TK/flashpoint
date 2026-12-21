@@ -4,7 +4,7 @@
 > **Prerequisites:** Plan 16 (single source of truth for capabilities) — this plan builds on its
 >   "feature flag present only if a HAL implements it" rule. Plan 05 (CYD HAL) is the code being
 >   restructured.
-> **Status:** PROPOSED
+> **Status:** PARTIALLY SHIPPED — hal/cyd + hal/qemu Platform impls exist and run on hardware; assembly framework beyond that remains proposed
 > **Date:** 2026-07-19
 
 ---

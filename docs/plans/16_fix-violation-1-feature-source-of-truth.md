@@ -1,7 +1,7 @@
 # Plan 16 — Violation #1: Single Source of Truth for Device Capabilities
 
 **Source:** `residual-overview.md` Violation #1
-**Status:** IN PROGRESS
+**Status:** DONE — BOARD_FEATURES single source of truth landed; verified in code 2026-12-20
 **Date:** 2026-07-17
 
 ## Problem

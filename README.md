@@ -30,13 +30,13 @@ An open embedded OS platform for ESP32 devices. Boot from SD card, display outpu
 
 | Crate      | Role |
 |------------|------|
-| `common`   | Shared types: ROM header, Platform trait, feature flags |
-| `firmware` | Device firmware: Stage 1 chainloader + CYD HAL drivers |
-| `kernel`   | Hardware-agnostic OS kernel, loaded by Stage 1 at runtime |
-| `stage1`   | Chainload logic (validates ROM header, jumps to kernel) |
-| `tools`    | `mkrom` CLI: pack and verify `.rom` files |
-| `xtask`    | Build orchestration (`cargo xtask <cmd>`) |
-| `emulator` | QEMU/Wokwi test binary (ESP-IDF std, logs boot sequence) |
+| `common`   | Shared types: ROM header, Platform trait, feature flags, recovery UI |
+| `firmware` | Device firmware: Stage 1 chainloader, Lua runtime, UART protocol/console |
+| `hal/cyd`  | ESP32-2432S028R (CYD) Platform implementation |
+| `hal/qemu` | QEMU Platform implementation |
+| `kernel`   | Hardware-agnostic OS kernel, loaded by Stage 1 at runtime (stub) |
+| `flashpoint-cli` | Host CLI: file push/pull, Lua exec, console over UART (`flashpoint <cmd>`) |
+| `xtask`    | Build orchestration (`cargo xtask <cmd>`), incl. ROM pack/verify |
 
 ## Quick Start
 
@@ -91,25 +91,34 @@ cargo xtask build-boot                # compile kernel → flashpoint.rom
 cargo xtask build-flash               # compile firmware ELF
 cargo xtask build-flash --embed-boot  # firmware + embedded kernel
 cargo xtask build-image               # merged flash binary (espflash/QEMU ready)
-cargo xtask emu-build                 # build emulator → emulator/flash.bin
+cargo xtask emu-build                 # build QEMU firmware image
 cargo xtask emu-run                   # emu-build + launch QEMU
 cargo xtask flash --port /dev/ttyUSBx # build + flash to device
+cargo xtask detect                    # find connected ESP32 serial port
+cargo xtask console-capture           # capture serial output (no TTY needed)
+cargo xtask pack / verify             # wrap / validate a flashpoint.rom
 ```
+
+Host-side file transfer and Lua execution against a running device use the
+separate `flashpoint-cli` binary (`flashpoint list|push|pull|exec|edit ...`),
+which speaks the UART packet protocol with baud-rate negotiation for bulk
+transfers (`--no-negotiate` for fixed-rate serial bridges).
 
 ## Documentation
 
-- [`docs/design.md`](docs/design.md) — full system design and architecture rationale
-- [`docs/spec/`](docs/spec/) — ROM format specification
+- [`docs/spec/flashpoint-spec-v0.2.md`](docs/spec/flashpoint-spec-v0.2.md) — canonical design + ROM format specification
+- [`docs/flashpoint/recovery-mode.md`](docs/flashpoint/recovery-mode.md) — recovery console behavior
+- [`docs/TESTING.md`](docs/TESTING.md) — on-device verification
 - [`docs/plans/`](docs/plans/) — implementation phase plans
 
 ## Supported Hardware
 
 | Board | Status |
 |-------|--------|
-| ESP32-2432S028R (CYD) | planned (Phase 0) |
+| ESP32-2432S028R (CYD) | working — verified on hardware (ILI9341, SD, touch, Lua, UART protocol) |
 | Emulator (QEMU esp32) | working |
 
 ## License
 
-- `firmware/`, `stage1/` — AGPL-3.0 (see `LICENSE-FLASH`)
+- `firmware/`, `hal/` — AGPL-3.0 (see `LICENSE-FLASH`)
 - `kernel/`, apps — MIT (see `LICENSE-BOOT`)

@@ -2,7 +2,7 @@
 
 > **Phase:** 0 — Foundation (runtime integration)
 > **Prerequisites:** Plan 04c (CYD boot chain reads ROM from SD) — DONE. Plan 05 (CYD HAL) — DONE.
-> **Status:** PROPOSED
+> **Status:** SHIPPED — Lua 5.4 runtime with screen/color/fs/hw host API verified on CYD hardware 2026-12-20 (self-test suite on SD)
 > **Date:** 2026-08-30
 
 ---

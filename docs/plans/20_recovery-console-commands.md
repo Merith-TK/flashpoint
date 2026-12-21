@@ -4,7 +4,7 @@
 
 Add `mv`, `cp`, `edit`, `lua exec`, `mkdir`, `rmdir`, `rm`, `touch` to the recovery UART console and CLI. Fix FAT32 subdirectory path handling so all file operations work across directories.
 
-## Status: PARTIAL — Path handling bug blocks cross-directory operations
+## Status: SHIPPED — console commands (list/mv/cp/mkdir/rmdir/rm/touch/edit/lua/info) verified on CYD hardware 2026-12-20; FAT32 subdirectory operations included
 
 ## Problem
 
